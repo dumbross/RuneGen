@@ -15,11 +15,18 @@ import {
   slugifyFilename,
 } from '../dictionary';
 import { buildFontFaceCss, exportRuneFontOtf } from '../fontExport';
+import { exportWillowAlphabetPng, exportWillowFontOtf } from '../willowScript';
+import {
+  exportAstronymicAlphabetPng,
+  exportAstronymicFontOtf,
+} from '../astronymic';
+import { LanguageKind } from '../languages';
 import { CharacterPreset } from './AlphabetTableBuilder';
 
 type ExportScope = 'view' | 'assigned';
 
 interface DictionaryModalProps {
+  languageKind?: LanguageKind;
   dictionaryName: string;
   onDictionaryNameChange: (name: string) => void;
   preset: CharacterPreset;
@@ -32,6 +39,7 @@ interface DictionaryModalProps {
 }
 
 export function DictionaryModal({
+  languageKind = 'runes',
   dictionaryName,
   onDictionaryNameChange,
   preset,
@@ -42,6 +50,7 @@ export function DictionaryModal({
   onImport,
   onClose,
 }: DictionaryModalProps) {
+  const isRunes = languageKind === 'runes';
   const [scope, setScope] = useState<ExportScope>('view');
   const [includeLabels, setIncludeLabels] = useState(true);
   const [transparentBg, setTransparentBg] = useState(false);
@@ -122,6 +131,14 @@ export function DictionaryModal({
   };
 
   const handleDownloadOtf = () => {
+    if (languageKind === 'willowscript') {
+      exportWillowFontOtf(runeStyle, dictionaryName);
+      return;
+    }
+    if (languageKind === 'astronymic') {
+      exportAstronymicFontOtf(runeStyle, dictionaryName);
+      return;
+    }
     const entries = exportChars.map((char) => ({
       char,
       rune: assignments[char] ?? null,
@@ -155,6 +172,22 @@ export function DictionaryModal({
   };
 
   const handleDownloadPng = () => {
+    if (languageKind === 'willowscript') {
+      exportWillowAlphabetPng(runeStyle, {
+        title: dictionaryName,
+        transparent: transparentBg,
+        filename: slugifyFilename(dictionaryName, 'png'),
+      });
+      return;
+    }
+    if (languageKind === 'astronymic') {
+      exportAstronymicAlphabetPng(runeStyle, {
+        title: dictionaryName,
+        transparent: transparentBg,
+        filename: slugifyFilename(dictionaryName, 'png'),
+      });
+      return;
+    }
     const entries = exportChars.map((char) => ({
       char,
       rune: assignments[char] ?? null,
@@ -251,65 +284,71 @@ export function DictionaryModal({
               />
             </div>
 
-            <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-              <div
-                className="inline-flex p-0.5 bg-[#bfbdb5] border border-[#222222]/15"
-                role="tablist"
-                aria-label="Export character scope"
-              >
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={scope === 'view'}
-                  onClick={() => setScope('view')}
-                  className={`px-3 py-1 text-xs font-medium whitespace-nowrap cursor-pointer transition-colors ${
-                    scope === 'view'
-                      ? 'bg-[#222222] text-[#e8e6df]'
-                      : 'text-[#222222]/75 hover:text-[#222222]'
-                  }`}
+            {isRunes && (
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                <div
+                  className="inline-flex p-0.5 bg-[#bfbdb5] border border-[#222222]/15"
+                  role="tablist"
+                  aria-label="Export character scope"
                 >
-                  Current Set ({activeChars.length})
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={scope === 'assigned'}
-                  onClick={() => setScope('assigned')}
-                  className={`px-3 py-1 text-xs font-medium whitespace-nowrap cursor-pointer transition-colors ${
-                    scope === 'assigned'
-                      ? 'bg-[#222222] text-[#e8e6df]'
-                      : 'text-[#222222]/75 hover:text-[#222222]'
-                  }`}
-                >
-                  Assigned Only
-                </button>
-              </div>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={scope === 'view'}
+                    onClick={() => setScope('view')}
+                    className={`px-3 py-1 text-xs font-medium whitespace-nowrap cursor-pointer transition-colors ${
+                      scope === 'view'
+                        ? 'bg-[#222222] text-[#e8e6df]'
+                        : 'text-[#222222]/75 hover:text-[#222222]'
+                    }`}
+                  >
+                    Current Set ({activeChars.length})
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={scope === 'assigned'}
+                    onClick={() => setScope('assigned')}
+                    className={`px-3 py-1 text-xs font-medium whitespace-nowrap cursor-pointer transition-colors ${
+                      scope === 'assigned'
+                        ? 'bg-[#222222] text-[#e8e6df]'
+                        : 'text-[#222222]/75 hover:text-[#222222]'
+                    }`}
+                  >
+                    Assigned Only
+                  </button>
+                </div>
 
-              <span className="text-xs font-mono tabular-nums text-[#222222]/65">
-                {exportChars.length} entries · {assignedCount} assigned
-              </span>
-            </div>
+                <span className="text-xs font-mono tabular-nums text-[#222222]/65">
+                  {exportChars.length} entries · {assignedCount} assigned
+                </span>
+              </div>
+            )}
 
             <div className="flex flex-wrap items-center gap-x-5 gap-y-2 pt-1 text-xs text-[#222222]/80">
-              <label className="inline-flex items-center gap-2 cursor-pointer select-none">
-                <input
-                  type="checkbox"
-                  checked={mapLowercase}
-                  onChange={(e) => setMapLowercase(e.target.checked)}
-                  className="accent-[#222222] w-3.5 h-3.5 cursor-pointer"
-                />
-                <span>Map a–z to A–Z in font</span>
-              </label>
+              {isRunes && (
+                <>
+                  <label className="inline-flex items-center gap-2 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={mapLowercase}
+                      onChange={(e) => setMapLowercase(e.target.checked)}
+                      className="accent-[#222222] w-3.5 h-3.5 cursor-pointer"
+                    />
+                    <span>Map a–z to A–Z in font</span>
+                  </label>
 
-              <label className="inline-flex items-center gap-2 cursor-pointer select-none">
-                <input
-                  type="checkbox"
-                  checked={includeLabels}
-                  onChange={(e) => setIncludeLabels(e.target.checked)}
-                  className="accent-[#222222] w-3.5 h-3.5 cursor-pointer"
-                />
-                <span>Labels (SVG/PNG)</span>
-              </label>
+                  <label className="inline-flex items-center gap-2 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={includeLabels}
+                      onChange={(e) => setIncludeLabels(e.target.checked)}
+                      className="accent-[#222222] w-3.5 h-3.5 cursor-pointer"
+                    />
+                    <span>Labels (SVG/PNG)</span>
+                  </label>
+                </>
+              )}
 
               <label className="inline-flex items-center gap-2 cursor-pointer select-none">
                 <input
@@ -341,7 +380,7 @@ export function DictionaryModal({
                 <button
                   type="button"
                   onClick={handleCopyFontCss}
-                  disabled={assignedCount === 0}
+                  disabled={isRunes && assignedCount === 0}
                   className="px-3 py-2 text-xs font-medium bg-[#e0ded7] border border-[#222222]/25 text-[#222222] hover:bg-[#e8e6df] disabled:opacity-40 transition-colors cursor-pointer whitespace-nowrap inline-flex items-center gap-1.5"
                 >
                   {copied === 'css' ? (
@@ -359,7 +398,7 @@ export function DictionaryModal({
                 <button
                   type="button"
                   onClick={handleDownloadOtf}
-                  disabled={assignedCount === 0}
+                  disabled={isRunes && assignedCount === 0}
                   className="px-3.5 py-2 text-xs font-medium bg-[#222222] text-[#e8e6df] hover:bg-[#333333] disabled:opacity-40 transition-colors cursor-pointer whitespace-nowrap inline-flex items-center gap-1.5"
                 >
                   <Download className="w-3.5 h-3.5" />
@@ -368,69 +407,73 @@ export function DictionaryModal({
               </div>
             </div>
 
-            {/* JSON Dictionary */}
-            <div className="py-3 flex flex-wrap items-center justify-between gap-3">
-              <div className="min-w-0">
-                <div className="text-sm font-semibold text-[#222222]">
-                  JSON Dictionary
+            {isRunes && (
+              <>
+                {/* JSON Dictionary */}
+                <div className="py-3 flex flex-wrap items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <div className="text-sm font-semibold text-[#222222]">
+                      JSON Dictionary
+                    </div>
+                    <p className="text-xs text-[#222222]/65">
+                      Character map, 5×7 glyph grids, locks, and stroke style.
+                      Reloadable anytime.
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={handleCopyJson}
+                      disabled={exportChars.length === 0}
+                      className="px-3 py-2 text-xs font-medium bg-[#e0ded7] border border-[#222222]/25 text-[#222222] hover:bg-[#e8e6df] disabled:opacity-40 transition-colors cursor-pointer whitespace-nowrap inline-flex items-center gap-1.5"
+                    >
+                      {copied === 'json' ? (
+                        <>
+                          <Check className="w-3.5 h-3.5" />
+                          Copied
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="w-3.5 h-3.5" />
+                          Copy
+                        </>
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleDownloadJson}
+                      disabled={exportChars.length === 0}
+                      className="px-3.5 py-2 text-xs font-medium bg-[#e0ded7] border border-[#222222]/25 text-[#222222] hover:bg-[#e8e6df] disabled:opacity-40 transition-colors cursor-pointer whitespace-nowrap inline-flex items-center gap-1.5"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      Download .json
+                    </button>
+                  </div>
                 </div>
-                <p className="text-xs text-[#222222]/65">
-                  Character map, 5×7 glyph grids, locks, and stroke style.
-                  Reloadable anytime.
-                </p>
-              </div>
-              <div className="flex items-center gap-2 shrink-0">
-                <button
-                  type="button"
-                  onClick={handleCopyJson}
-                  disabled={exportChars.length === 0}
-                  className="px-3 py-2 text-xs font-medium bg-[#e0ded7] border border-[#222222]/25 text-[#222222] hover:bg-[#e8e6df] disabled:opacity-40 transition-colors cursor-pointer whitespace-nowrap inline-flex items-center gap-1.5"
-                >
-                  {copied === 'json' ? (
-                    <>
-                      <Check className="w-3.5 h-3.5" />
-                      Copied
-                    </>
-                  ) : (
-                    <>
-                      <Copy className="w-3.5 h-3.5" />
-                      Copy
-                    </>
-                  )}
-                </button>
-                <button
-                  type="button"
-                  onClick={handleDownloadJson}
-                  disabled={exportChars.length === 0}
-                  className="px-3.5 py-2 text-xs font-medium bg-[#e0ded7] border border-[#222222]/25 text-[#222222] hover:bg-[#e8e6df] disabled:opacity-40 transition-colors cursor-pointer whitespace-nowrap inline-flex items-center gap-1.5"
-                >
-                  <Download className="w-3.5 h-3.5" />
-                  Download .json
-                </button>
-              </div>
-            </div>
 
-            {/* SVG Vector Sheet */}
-            <div className="py-3 flex flex-wrap items-center justify-between gap-3">
-              <div className="min-w-0">
-                <div className="text-sm font-semibold text-[#222222]">
-                  Vector Sheet (SVG)
+                {/* SVG Vector Sheet */}
+                <div className="py-3 flex flex-wrap items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <div className="text-sm font-semibold text-[#222222]">
+                      Vector Sheet (SVG)
+                    </div>
+                    <p className="text-xs text-[#222222]/65">
+                      Scalable vector paths grouped by character for Figma,
+                      Inkscape, or Illustrator.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleDownloadSvg}
+                    disabled={exportChars.length === 0}
+                    className="px-3.5 py-2 text-xs font-medium bg-[#e0ded7] border border-[#222222]/25 text-[#222222] hover:bg-[#e8e6df] disabled:opacity-40 transition-colors cursor-pointer whitespace-nowrap shrink-0 inline-flex items-center gap-1.5"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    Download .svg
+                  </button>
                 </div>
-                <p className="text-xs text-[#222222]/65">
-                  Scalable vector paths grouped by character for Figma,
-                  Inkscape, or Illustrator.
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={handleDownloadSvg}
-                disabled={exportChars.length === 0}
-                className="px-3.5 py-2 text-xs font-medium bg-[#e0ded7] border border-[#222222]/25 text-[#222222] hover:bg-[#e8e6df] disabled:opacity-40 transition-colors cursor-pointer whitespace-nowrap shrink-0 inline-flex items-center gap-1.5"
-              >
-                <Download className="w-3.5 h-3.5" />
-                Download .svg
-              </button>
-            </div>
+              </>
+            )}
 
             {/* PNG Reference Sheet */}
             <div className="py-3 last:pb-0 flex flex-wrap items-center justify-between gap-3">
@@ -439,14 +482,14 @@ export function DictionaryModal({
                   Reference Sheet (PNG)
                 </div>
                 <p className="text-xs text-[#222222]/65">
-                  High-resolution chart of your rune alphabet ready for sharing
-                  or printing.
+                  High-resolution chart of your alphabet ready for sharing or
+                  printing.
                 </p>
               </div>
               <button
                 type="button"
                 onClick={handleDownloadPng}
-                disabled={exportChars.length === 0}
+                disabled={isRunes && exportChars.length === 0}
                 className="px-3.5 py-2 text-xs font-medium bg-[#e0ded7] border border-[#222222]/25 text-[#222222] hover:bg-[#e8e6df] disabled:opacity-40 transition-colors cursor-pointer whitespace-nowrap shrink-0 inline-flex items-center gap-1.5"
               >
                 <Download className="w-3.5 h-3.5" />
