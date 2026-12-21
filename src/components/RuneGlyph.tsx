@@ -6,6 +6,7 @@ interface RuneGlyphProps {
   rune: Rune;
   pixelSize?: number;
   style?: RuneStyle;
+  color?: string;
   className?: string;
 }
 
@@ -13,6 +14,7 @@ export function RuneGlyph({
   rune,
   pixelSize = 6,
   style = DEFAULT_RUNE_STYLE,
+  color = '#edeae2',
   className = '',
 }: RuneGlyphProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -30,16 +32,16 @@ export function RuneGlyph({
       canvas.width = Rune.WIDTH;
       canvas.height = Rune.HEIGHT;
       ctx.clearRect(0, 0, Rune.WIDTH, Rune.HEIGHT);
-      drawStyledRune(ctx, rune, 0, 0, Rune.WIDTH, Rune.HEIGHT, style);
+      drawStyledRune(ctx, rune, 0, 0, Rune.WIDTH, Rune.HEIGHT, style, color);
     } else {
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
       canvas.width = Math.max(1, Math.round(displayW * dpr));
       canvas.height = Math.max(1, Math.round(displayH * dpr));
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.clearRect(0, 0, displayW, displayH);
-      drawStyledRune(ctx, rune, 0, 0, displayW, displayH, style);
+      drawStyledRune(ctx, rune, 0, 0, displayW, displayH, style, color);
     }
-  }, [rune, displayW, displayH, style]);
+  }, [rune, displayW, displayH, style, color]);
 
   return (
     <canvas
@@ -72,7 +74,7 @@ export function EditableRuneGrid({
 
   return (
     <div
-      className="inline-grid grid-cols-5 gap-1 p-2 bg-[#d9d7cf] border border-[#222222]/20"
+      className="inline-grid grid-cols-5 gap-1 p-2 bg-[#0c111d] border border-[#bacce8]/15"
       role="group"
       aria-label="5 by 7 rune skeleton editor"
     >
@@ -87,15 +89,15 @@ export function EditableRuneGrid({
               disabled={disabled}
               onClick={() => onTogglePixel(x, y)}
               aria-label={`Grid column ${x + 1} row ${y + 1}, ${isFilled ? 'filled' : 'empty'}`}
-              className={`w-4 h-4 transition-opacity duration-150 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#222222] ${
+              className={`w-4 h-4 transition-opacity duration-150 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#7da8e6] ${
                 disabled ? 'cursor-not-allowed' : 'cursor-pointer hover:opacity-80'
               }`}
               style={{
                 backgroundColor: isFilled
                   ? isTip
-                    ? 'rgba(34, 34, 34, 0.65)'
-                    : '#222222'
-                  : 'rgba(34, 34, 34, 0.08)',
+                    ? 'rgba(191, 216, 251, 0.62)'
+                    : '#f0eee9'
+                  : 'rgba(186, 204, 232, 0.08)',
               }}
             />
           );

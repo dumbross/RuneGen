@@ -32,29 +32,28 @@ export function LanguageBar({
   };
 
   return (
-    <div className="w-full border-b border-[#222222]/15 bg-[#c3c1b9]">
-      <div className="max-w-[1380px] mx-auto px-5 sm:px-8 py-2 flex flex-wrap items-center justify-between gap-3">
+    <div className="w-full border-b border-[#bacce8]/10 bg-[#0a0e19]">
+      <div className="max-w-[1440px] mx-auto px-4 sm:px-7 py-2 flex flex-wrap items-center justify-between gap-3">
         <div
           className="flex flex-wrap items-center gap-1.5"
           role="tablist"
           aria-label="Languages"
         >
-          <span className="text-xs font-medium text-[#222222]/60 mr-2 whitespace-nowrap shrink-0">
-            Language
+          <span className="text-xs font-medium text-[#7e8ba4] mr-2 whitespace-nowrap shrink-0">
+            Script
           </span>
 
           {languages.map((lang) => {
             const isActive = lang.id === activeId;
-            const canDelete =
-              lang.kind === 'runes' && runeLanguageCount > 1;
+            const canDelete = lang.kind === 'runes' && runeLanguageCount > 1;
 
             return (
               <div
                 key={lang.id}
                 className={`inline-flex items-center border transition-colors ${
                   isActive
-                    ? 'bg-[#222222] border-[#222222] text-[#e8e6df]'
-                    : 'bg-[#d5d3cb] border-[#222222]/20 text-[#222222]/85 hover:bg-[#dfddd6] hover:border-[#222222]/45'
+                    ? 'bg-[#172238] border-[#7da8e6]/60 text-[#f0eee9]'
+                    : 'bg-[#0e1424] border-[#bacce8]/14 text-[#9aa6bc] hover:text-[#f0eee9] hover:border-[#bacce8]/30'
                 }`}
               >
                 <button
@@ -72,10 +71,10 @@ export function LanguageBar({
                     onClick={() => onDeleteLanguage(lang.id)}
                     title={`Delete ${lang.name}`}
                     aria-label={`Delete ${lang.name}`}
-                    className={`pr-2 pl-0.5 py-1 transition-opacity cursor-pointer ${
+                    className={`pr-2 pl-0.5 py-1 transition-colors cursor-pointer ${
                       isActive
-                        ? 'text-[#e8e6df]/65 hover:text-[#e8e6df]'
-                        : 'text-[#222222]/45 hover:text-[#7c3a2d]'
+                        ? 'text-[#9aa6bc] hover:text-[#d46a6a]'
+                        : 'text-[#657087] hover:text-[#d46a6a]'
                     }`}
                   >
                     <X className="w-3 h-3" />
@@ -88,7 +87,7 @@ export function LanguageBar({
           {adding ? (
             <form
               onSubmit={handleSubmit}
-              className="inline-flex items-center border border-[#222222] bg-[#dcdad2]"
+              className="inline-flex items-center border border-[#7da8e6]/60 bg-[#0e1526]"
             >
               <input
                 type="text"
@@ -103,12 +102,12 @@ export function LanguageBar({
                 }}
                 placeholder="Language name..."
                 maxLength={28}
-                className="w-36 px-2.5 py-1 text-xs font-mono bg-transparent text-[#222222] placeholder:text-[#222222]/45 focus:outline-none"
+                className="w-36 px-2.5 py-1 text-xs font-mono bg-transparent text-[#f0eee9] placeholder:text-[#657087] focus:outline-none"
               />
               <button
                 type="submit"
                 disabled={!draftName.trim()}
-                className="px-2.5 py-1 text-xs font-medium bg-[#222222] text-[#e8e6df] disabled:opacity-40 cursor-pointer whitespace-nowrap"
+                className="px-2.5 py-1 text-xs font-semibold bg-[#7da8e6] text-[#05080f] disabled:opacity-40 cursor-pointer whitespace-nowrap"
               >
                 Create
               </button>
@@ -119,7 +118,7 @@ export function LanguageBar({
                   setDraftName('');
                 }}
                 aria-label="Cancel new language"
-                className="px-1.5 py-1 text-[#222222]/60 hover:text-[#222222] cursor-pointer"
+                className="px-1.5 py-1 text-[#9aa6bc] hover:text-[#f0eee9] cursor-pointer"
               >
                 <X className="w-3.5 h-3.5" />
               </button>
@@ -128,7 +127,7 @@ export function LanguageBar({
             <button
               type="button"
               onClick={() => setAdding(true)}
-              className="px-2.5 py-1 text-xs font-medium border border-dashed border-[#222222]/30 text-[#222222]/75 hover:text-[#222222] hover:border-[#222222]/60 transition-colors cursor-pointer whitespace-nowrap shrink-0 inline-flex items-center gap-1"
+              className="px-2.5 py-1 text-xs font-medium border border-dashed border-[#bacce8]/22 text-[#9aa6bc] hover:text-[#f0eee9] hover:border-[#7da8e6]/60 transition-colors cursor-pointer whitespace-nowrap shrink-0 inline-flex items-center gap-1"
             >
               <Plus className="w-3.5 h-3.5" />
               New Language
@@ -136,8 +135,8 @@ export function LanguageBar({
           )}
         </div>
 
-        <span className="text-[11px] font-mono text-[#222222]/55 whitespace-nowrap shrink-0 hidden md:inline">
-          {languages.length} languages saved
+        <span className="text-[11px] font-mono tabular-nums text-[#657087] whitespace-nowrap shrink-0 hidden md:inline">
+          {languages.length} scripts saved
         </span>
       </div>
     </div>

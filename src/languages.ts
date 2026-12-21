@@ -302,8 +302,8 @@ export function loadLanguagesState(): {
   const willow = createDefaultWillowLanguage();
   const astronymic = createDefaultAstronymicLanguage();
   return {
-    activeId: defaultRunes.id,
-    languages: [defaultRunes, willow, astronymic],
+    activeId: astronymic.id,
+    languages: [astronymic, defaultRunes, willow],
   };
 }
 

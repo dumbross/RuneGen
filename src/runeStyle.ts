@@ -493,7 +493,13 @@ export function drawStyledRune(
     );
     const ox = x + Math.round((width - pixelSize * Rune.WIDTH) / 2);
     const oy = y + Math.round((height - pixelSize * Rune.HEIGHT) / 2);
-    drawRuneToContext(ctx, rune, ox, oy, pixelSize);
+    let rgb: [number, number, number] = [34, 34, 34];
+    const hexMatch = /^#?([0-9a-f]{6})$/i.exec(color.trim());
+    if (hexMatch) {
+      const n = parseInt(hexMatch[1], 16);
+      rgb = [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+    }
+    drawRuneToContext(ctx, rune, ox, oy, pixelSize, rgb);
     return;
   }
 

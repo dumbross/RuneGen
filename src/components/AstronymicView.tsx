@@ -1,156 +1,62 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { Download, Shuffle } from 'lucide-react';
-import { RuneStyle } from '../runeStyle';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ASTRONYMIC_CONSONANTS,
-  ASTRONYMIC_GLYPHS,
-  ASTRONYMIC_VOWELS,
-  ConstellationDiagram,
+  ArrowLeft,
+  BookOpen,
+  ChevronDown,
+  ChevronUp,
+  Compass,
+  Download,
+  Eye,
+  EyeOff,
+  Pencil,
+  RotateCcw,
+  Search,
+  Shuffle,
+  SlidersHorizontal,
+  Sparkles,
+  Trash2,
+  X,
+} from 'lucide-react';
+import {
   ConstellationLayoutMode,
-  buildConstellation,
-  drawConstellationCanvas,
-  drawSingleAstronymicGlyphCanvas,
   exportAstronymicHandoutPng,
   exportAstronymicHandoutSvg,
 } from '../astronymic';
-
-interface ConstellationCardCanvasProps {
-  diagram: ConstellationDiagram;
-  style: RuneStyle;
-  showCaption: boolean;
-  showOrder: boolean;
-  singleWord: boolean;
-  onRerollWord: () => void;
-}
-
-function ConstellationCardCanvas({
-  diagram,
-  style,
-  showCaption,
-  showOrder,
-  singleWord,
-  onRerollWord,
-}: ConstellationCardCanvasProps) {
-  const containerRef = useRef<HTMLDivElement | null>(null);
-  const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const [boxWidth, setBoxWidth] = useState(singleWord ? 560 : 340);
-
-  useEffect(() => {
-    const el = containerRef.current;
-    if (!el) return;
-    const update = () => {
-      const next = Math.max(220, Math.floor(el.clientWidth));
-      setBoxWidth(next);
-    };
-    update();
-    const ro = new ResizeObserver(update);
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, []);
-
-  const canvasHeight = singleWord ? 290 : 210;
-
-  useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
-
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    canvas.width = Math.max(1, Math.round(boxWidth * dpr));
-    canvas.height = Math.max(1, Math.round(canvasHeight * dpr));
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.clearRect(0, 0, boxWidth, canvasHeight);
-
-    drawConstellationCanvas(
-      ctx,
-      diagram,
-      14,
-      10,
-      boxWidth - 28,
-      canvasHeight - 20,
-      style,
-      {
-        showOrder,
-        highlightStart: showOrder,
-      }
-    );
-  }, [diagram, style, boxWidth, canvasHeight, showOrder]);
-
-  return (
-    <div
-      ref={containerRef}
-      onClick={onRerollWord}
-      title="Click to re-arrange constellation"
-      className="bg-[#dad8d0] border border-[#222222]/15 hover:border-[#222222]/40 transition-colors cursor-pointer flex flex-col"
-    >
-      {showCaption && (
-        <div className="px-3 pt-2.5 flex items-center justify-between gap-2">
-          <span className="text-xs font-mono font-semibold tracking-wider text-[#222222]/85 uppercase">
-            {diagram.word}
-          </span>
-          <span className="text-[11px] font-mono tabular-nums text-[#222222]/45">
-            {diagram.edges.length} {diagram.edges.length === 1 ? 'letter' : 'letters'}
-          </span>
-        </div>
-      )}
-      <canvas
-        ref={canvasRef}
-        className="block w-full"
-        style={{ height: canvasHeight }}
-        aria-label={`Astronymic constellation for ${diagram.word}`}
-      />
-    </div>
-  );
-}
-
-interface GlyphTileCanvasProps {
-  char: string;
-  style: RuneStyle;
-  width?: number;
-  height?: number;
-}
-
-function GlyphTileCanvas({
-  char,
-  style,
-  width = 112,
-  height = 54,
-}: GlyphTileCanvasProps) {
-  const canvasRef = useRef<HTMLCanvasElement | null>(null);
-
-  useEffect(() => {
-    const canvas = canvasRef.current;
-    const glyph = ASTRONYMIC_GLYPHS[char];
-    if (!canvas || !glyph) return;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
-
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    canvas.width = Math.max(1, Math.round(width * dpr));
-    canvas.height = Math.max(1, Math.round(height * dpr));
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.clearRect(0, 0, width, height);
-
-    drawSingleAstronymicGlyphCanvas(ctx, glyph, width, height, style);
-  }, [char, style, width, height]);
-
-  return (
-    <canvas
-      ref={canvasRef}
-      className="block shrink-0"
-      style={{ width, height }}
-      aria-hidden="true"
-    />
-  );
-}
+import { RuneStyle } from '../runeStyle';
+import {
+  CameraFlightTarget,
+  CameraNavReadout,
+  ComposePhase,
+  UniverseCanvas,
+  UniverseMode,
+} from '../universe/UniverseCanvas';
+import {
+  buildMessageGeometry3D,
+  splitAstronymicWords,
+} from '../universe/astronymicGeometry3d';
+import {
+  ClusterId,
+  DEFAULT_VISUAL_SETTINGS,
+  STAR_ACCENT_PALETTE,
+  StarAccent,
+  UNIVERSE_CLUSTERS,
+  UniverseMessage,
+  UniverseVisualSettings,
+  computeNextCelestialPosition,
+  loadUniverseMessages,
+  loadVisualSettings,
+  saveUniverseMessages,
+  saveVisualSettings,
+} from '../universe/messages';
+import { AstronymicAlphabetDrawer } from '../universe/AstronymicAlphabetDrawer';
 
 interface AstronymicViewProps {
   runeStyle: RuneStyle;
   refreshSignal: number;
 }
 
-const DEFAULT_SAMPLE = 'SHARK\nORION LYRA';
+const OVERVIEW_CAMERA: [number, number, number] = [0, 6, 42];
+const OVERVIEW_TARGET: [number, number, number] = [0, 0, -6];
 
 const LAYOUT_MODES: { id: ConstellationLayoutMode; label: string }[] = [
   { id: 'branching', label: 'Branching' },
@@ -158,316 +64,1181 @@ const LAYOUT_MODES: { id: ConstellationLayoutMode; label: string }[] = [
   { id: 'linear', label: 'Linear' },
 ];
 
+const ACCENT_OPTIONS: StarAccent[] = ['celestial', 'ice', 'violet', 'amber'];
+
+function formatDate(ts: number): string {
+  try {
+    return new Intl.DateTimeFormat('en-US', {
+      month: 'short',
+      day: 'numeric',
+      year: 'numeric',
+    }).format(new Date(ts));
+  } catch {
+    return '';
+  }
+}
+
 export function AstronymicView({
   runeStyle,
   refreshSignal,
 }: AstronymicViewProps) {
-  const [text, setText] = useState(DEFAULT_SAMPLE);
-  const [mode, setMode] = useState<ConstellationLayoutMode>('branching');
-  const [seedOffset, setSeedOffset] = useState(0);
-  const [wordSeeds, setWordSeeds] = useState<Record<number, number>>({});
-  const [showCaptions, setShowCaptions] = useState(true);
-  const [showOrder, setShowOrder] = useState(false);
-  const [transparentExport, setTransparentExport] = useState(false);
-  const [selectedGlyph, setSelectedGlyph] = useState<string>('A');
+  const [messages, setMessages] = useState<UniverseMessage[]>(() =>
+    loadUniverseMessages()
+  );
+  const [visualSettings, setVisualSettings] = useState<UniverseVisualSettings>(
+    () => loadVisualSettings()
+  );
+
+  const [mode, setMode] = useState<UniverseMode>('explore');
+  const [composePhase, setComposePhase] = useState<ComposePhase>('typing');
+  const [selectedMessageId, setSelectedMessageId] = useState<string | null>(
+    null
+  );
+  const [activeCluster, setActiveCluster] = useState<ClusterId | null>(null);
+  const [revealedIds, setRevealedIds] = useState<Set<string>>(() => new Set());
+  const [showReadingOrder, setShowReadingOrder] = useState(false);
+
+  // Composition state
+  const [editingMessageId, setEditingMessageId] = useState<string | null>(null);
+  const [composeText, setComposeText] = useState('');
+  const [composeTitle, setComposeTitle] = useState('');
+  const [composeCluster, setComposeCluster] = useState<ClusterId>('personal');
+  const [composeLayoutMode, setComposeLayoutMode] =
+    useState<ConstellationLayoutMode>('branching');
+  const [composeSeedOffset, setComposeSeedOffset] = useState(0);
+
+  // Contextual overlays & dock state
+  const [showSearch, setShowSearch] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [searchFilter, setSearchFilter] = useState<'all' | 'mine'>('all');
+  const [showAlphabet, setShowAlphabet] = useState(false);
+  const [showAppearance, setShowAppearance] = useState(false);
+  const [dockCollapsed, setDockCollapsed] = useState(false);
+
+  const [flightTarget, setFlightTarget] = useState<CameraFlightTarget | null>(
+    null
+  );
+  const [navReadout, setNavReadout] = useState<CameraNavReadout>({
+    ra: '00h 00m',
+    dec: '+7.1°',
+    dist: '48.4 ly',
+  });
+
+  const composeInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
-    if (refreshSignal > 0) {
-      setSeedOffset((n) => n + 1);
-      setWordSeeds({});
+    saveUniverseMessages(messages);
+  }, [messages]);
+
+  useEffect(() => {
+    saveVisualSettings(visualSettings);
+  }, [visualSettings]);
+
+  const flyCamera = useCallback(
+    (position: [number, number, number], target: [number, number, number]) => {
+      setFlightTarget({ position, target, nonce: Date.now() + Math.random() });
+    },
+    []
+  );
+
+  const selectedMessage = useMemo(
+    () => messages.find((m) => m.id === selectedMessageId) ?? null,
+    [messages, selectedMessageId]
+  );
+
+  // Re-arrange active constellation on right-click "New Layout"
+  useEffect(() => {
+    if (refreshSignal === 0) return;
+    if (mode === 'compose') {
+      setComposeSeedOffset((n) => n + 1);
+    } else if (mode === 'inspect' && selectedMessageId) {
+      setMessages((prev) =>
+        prev.map((m) =>
+          m.id === selectedMessageId ? { ...m, seedOffset: m.seedOffset + 1 } : m
+        )
+      );
     }
-  }, [refreshSignal]);
+  }, [refreshSignal, mode, selectedMessageId]);
 
-  const words = useMemo(() => {
-    return text
-      .split(/\s+/)
-      .map((w) => w.replace(/[^a-zA-Z]/g, '').trim())
-      .filter(Boolean);
-  }, [text]);
+  // Focus text input when entering compose typing mode
+  useEffect(() => {
+    if (mode === 'compose' && composePhase === 'typing') {
+      const t = window.setTimeout(() => {
+        composeInputRef.current?.focus();
+      }, 120);
+      return () => window.clearTimeout(t);
+    }
+  }, [mode, composePhase]);
 
-  const diagrams = useMemo(() => {
-    return words.map((word, idx) =>
-      buildConstellation(word, mode, seedOffset + (wordSeeds[idx] ?? 0))
+  const handleReturnToUniverse = useCallback(() => {
+    setMode('explore');
+    setComposePhase('typing');
+    setSelectedMessageId(null);
+    setEditingMessageId(null);
+    setActiveCluster(null);
+    setShowReadingOrder(false);
+    setDockCollapsed(false);
+    flyCamera(OVERVIEW_CAMERA, OVERVIEW_TARGET);
+  }, [flyCamera]);
+
+  const handleSelectMessage = useCallback(
+    (id: string) => {
+      const targetMsg = messages.find((m) => m.id === id);
+      if (!targetMsg) return;
+
+      setSelectedMessageId(id);
+      setMode('inspect');
+      setShowSearch(false);
+      setDockCollapsed(false);
+
+      // Compute comfortable framing distance based on constellation radius
+      const geom = buildMessageGeometry3D(
+        targetMsg.text,
+        targetMsg.layoutMode,
+        targetMsg.seedOffset,
+        visualSettings.spacing
+      );
+      const dist = Math.max(8.5, geom.radius * 2.25);
+      const [x, y, z] = targetMsg.position;
+      flyCamera([x, y + 0.35, z + dist], [x, y, z]);
+    },
+    [messages, visualSettings.spacing, flyCamera]
+  );
+
+  const handleStartCompose = useCallback(() => {
+    setEditingMessageId(null);
+    setComposeText('');
+    setComposeTitle('');
+    setComposeCluster('personal');
+    setComposeLayoutMode('branching');
+    setComposeSeedOffset(0);
+    setComposePhase('typing');
+    setSelectedMessageId(null);
+    setShowSearch(false);
+    setDockCollapsed(false);
+    setMode('compose');
+  }, []);
+
+  const handleEditMessage = useCallback((msg: UniverseMessage) => {
+    setEditingMessageId(msg.id);
+    setComposeText(msg.text);
+    setComposeTitle(msg.title);
+    setComposeCluster(msg.cluster);
+    setComposeLayoutMode(msg.layoutMode);
+    setComposeSeedOffset(msg.seedOffset);
+    setVisualSettings((prev) => ({ ...prev, accent: msg.accent }));
+    setComposePhase('typing');
+    setMode('compose');
+    setDockCollapsed(false);
+  }, []);
+
+  const handleSaveComposition = () => {
+    const cleanedWords = splitAstronymicWords(composeText);
+    if (cleanedWords.length === 0) return;
+
+    const normalizedText = cleanedWords.join(' ');
+    const finalTitle =
+      composeTitle.trim() ||
+      (cleanedWords[0].charAt(0) + cleanedWords[0].slice(1).toLowerCase());
+
+    if (editingMessageId) {
+      let updatedMsg: UniverseMessage | null = null;
+      setMessages((prev) =>
+        prev.map((m) => {
+          if (m.id !== editingMessageId) return m;
+          updatedMsg = {
+            ...m,
+            title: finalTitle,
+            text: normalizedText,
+            cluster: composeCluster,
+            layoutMode: composeLayoutMode,
+            seedOffset: composeSeedOffset,
+            accent: visualSettings.accent,
+          };
+          return updatedMsg;
+        })
+      );
+
+      setEditingMessageId(null);
+      setComposePhase('typing');
+      if (updatedMsg) {
+        const msgRef = updatedMsg as UniverseMessage;
+        setSelectedMessageId(msgRef.id);
+        setMode('inspect');
+        const geom = buildMessageGeometry3D(
+          msgRef.text,
+          msgRef.layoutMode,
+          msgRef.seedOffset,
+          visualSettings.spacing
+        );
+        const dist = Math.max(8.5, geom.radius * 2.25);
+        const [x, y, z] = msgRef.position;
+        flyCamera([x, y + 0.35, z + dist], [x, y, z]);
+      } else {
+        handleReturnToUniverse();
+      }
+      return;
+    }
+
+    const position = computeNextCelestialPosition(composeCluster, messages);
+    const created: UniverseMessage = {
+      id: `msg-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      title: finalTitle,
+      text: normalizedText,
+      cluster: composeCluster,
+      layoutMode: composeLayoutMode,
+      seedOffset: composeSeedOffset,
+      position,
+      createdAt: Date.now(),
+      isUserCreated: true,
+      accent: visualSettings.accent,
+      discovered: true,
+    };
+
+    setMessages((prev) => [created, ...prev]);
+    setRevealedIds((prev) => {
+      const next = new Set(prev);
+      next.add(created.id);
+      return next;
+    });
+    setComposePhase('typing');
+    setSelectedMessageId(created.id);
+    setMode('inspect');
+
+    const geom = buildMessageGeometry3D(
+      created.text,
+      created.layoutMode,
+      created.seedOffset,
+      visualSettings.spacing
     );
-  }, [words, mode, seedOffset, wordSeeds]);
-
-  const handleInsertChar = (ch: string) => {
-    setSelectedGlyph(ch);
-    setText((prev) => prev + ch);
+    const dist = Math.max(9.0, geom.radius * 2.35);
+    const [x, y, z] = created.position;
+    flyCamera([x, y + 0.35, z + dist], [x, y, z]);
   };
 
-  const handleRerollAll = () => {
-    setSeedOffset((n) => n + 1);
-    setWordSeeds({});
+  const handleDeleteMessage = (id: string) => {
+    setMessages((prev) => prev.filter((m) => m.id !== id));
+    if (selectedMessageId === id) {
+      handleReturnToUniverse();
+    }
   };
 
-  const handleRerollWord = (idx: number) => {
-    setWordSeeds((prev) => ({
-      ...prev,
-      [idx]: (prev[idx] ?? 0) + 1,
-    }));
+  const handleToggleReveal = (id: string) => {
+    setRevealedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+    setMessages((prev) =>
+      prev.map((m) => (m.id === id ? { ...m, discovered: true } : m))
+    );
   };
 
-  const selectedDef = ASTRONYMIC_GLYPHS[selectedGlyph];
+  const handleExploreNext = () => {
+    if (messages.length === 0) return;
+    const curIdx = selectedMessageId
+      ? messages.findIndex((m) => m.id === selectedMessageId)
+      : -1;
+    const next = messages[(curIdx + 1) % messages.length];
+    handleSelectMessage(next.id);
+  };
+
+  const handleExportActive = (format: 'svg' | 'png') => {
+    const sourceText =
+      mode === 'compose' ? composeText : selectedMessage?.text ?? '';
+    const sourceLayout =
+      mode === 'compose'
+        ? composeLayoutMode
+        : selectedMessage?.layoutMode ?? 'branching';
+    const sourceSeed =
+      mode === 'compose' ? composeSeedOffset : selectedMessage?.seedOffset ?? 0;
+
+    const geom = buildMessageGeometry3D(
+      sourceText,
+      sourceLayout,
+      sourceSeed,
+      visualSettings.spacing
+    );
+    if (geom.diagrams.length === 0) return;
+
+    const revealed =
+      mode === 'compose' ||
+      (selectedMessage ? revealedIds.has(selectedMessage.id) : false);
+
+    const opts = {
+      showCaptions: revealed,
+      showOrder: showReadingOrder,
+      highlightStart: showReadingOrder,
+      transparent: false,
+      filename: `${(selectedMessage?.title || 'astronymic-constellation')
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')}.${format}`,
+    };
+
+    if (format === 'svg') {
+      exportAstronymicHandoutSvg(geom.diagrams, runeStyle, opts);
+    } else {
+      exportAstronymicHandoutPng(geom.diagrams, runeStyle, opts);
+    }
+  };
+
+  const filteredMessages = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return messages.filter((m) => {
+      if (searchFilter === 'mine' && !m.isUserCreated) return false;
+      if (!q) return true;
+      const clusterName =
+        UNIVERSE_CLUSTERS.find((c) => c.id === m.cluster)?.name.toLowerCase() ??
+        '';
+      const canMatchText = m.isUserCreated || revealedIds.has(m.id);
+      return (
+        m.title.toLowerCase().includes(q) ||
+        clusterName.includes(q) ||
+        (canMatchText && m.text.toLowerCase().includes(q))
+      );
+    });
+  }, [messages, searchQuery, searchFilter, revealedIds]);
+
+  const composeWords = useMemo(
+    () => splitAstronymicWords(composeText),
+    [composeText]
+  );
+
+  const selectedRevealed = selectedMessage
+    ? revealedIds.has(selectedMessage.id)
+    : false;
+  const selectedClusterMeta = selectedMessage
+    ? UNIVERSE_CLUSTERS.find((c) => c.id === selectedMessage.cluster)
+    : null;
 
   return (
-    <div className="w-full max-w-[1380px] mx-auto px-5 sm:px-8 py-6 flex flex-col gap-8">
-      {/* Section 1: Constellation Composer */}
-      <section className="flex flex-col gap-4">
-        <div className="flex flex-wrap items-end justify-between gap-4 pb-3 border-b border-[#222222]/15">
-          <div>
-            <h1 className="text-base font-semibold text-[#222222]">
-              Astronymic Constellation Composer
-            </h1>
-            <p className="text-xs text-[#222222]/65">
-              Each word forms a connected star diagram. Branches always read
-              clockwise, and top-to-bottom orientation defines letter pairs.
-            </p>
-          </div>
+    <div className="relative w-full h-[calc(100vh-56px)] min-h-[540px] bg-[#04060b] overflow-hidden">
+      {/* 3D Interactive Universe Canvas */}
+      <UniverseCanvas
+        messages={messages}
+        mode={mode}
+        composePhase={composePhase}
+        selectedMessageId={selectedMessageId}
+        activeCluster={activeCluster}
+        composeText={composeText}
+        composeLayoutMode={composeLayoutMode}
+        composeSeedOffset={composeSeedOffset}
+        showReadingOrder={showReadingOrder}
+        visualSettings={visualSettings}
+        runeStyle={runeStyle}
+        flightTarget={flightTarget}
+        onSelectMessage={handleSelectMessage}
+        onNavReadout={setNavReadout}
+      />
 
-          <div className="flex flex-wrap items-center gap-3">
-            {/* Layout Mode Tabs */}
-            <div
-              className="inline-flex p-0.5 bg-[#bfbdb5] border border-[#222222]/15"
-              role="tablist"
-              aria-label="Constellation layout mode"
+      {/* Top-Left Contextual Navigation & Cluster Regions */}
+      <div className="pointer-events-none absolute top-4 left-4 sm:left-6 z-20 flex flex-col gap-2 max-w-[calc(100vw-160px)]">
+        <div className="pointer-events-auto flex flex-wrap items-center gap-2">
+          {mode !== 'explore' ? (
+            <button
+              type="button"
+              onClick={handleReturnToUniverse}
+              className="px-3 py-1.5 text-xs font-medium bg-[#0a0f1c]/90 border border-[#bacce8]/22 text-[#f0eee9] hover:border-[#7da8e6]/60 transition-colors cursor-pointer whitespace-nowrap inline-flex items-center gap-1.5"
             >
-              {LAYOUT_MODES.map((m) => (
+              <ArrowLeft className="w-3.5 h-3.5 text-[#7da8e6]" />
+              Return to Universe
+            </button>
+          ) : (
+            <div className="flex flex-wrap items-center gap-1 bg-[#0a0f1c]/88 border border-[#bacce8]/16 p-1">
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveCluster(null);
+                  flyCamera(OVERVIEW_CAMERA, OVERVIEW_TARGET);
+                }}
+                className={`px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                  activeCluster === null
+                    ? 'bg-[#1a253d] text-[#f0eee9]'
+                    : 'text-[#9aa6bc] hover:text-[#f0eee9]'
+                }`}
+              >
+                All Space
+              </button>
+              {UNIVERSE_CLUSTERS.map((cl) => (
                 <button
-                  key={m.id}
+                  key={cl.id}
                   type="button"
-                  role="tab"
-                  aria-selected={mode === m.id}
-                  onClick={() => setMode(m.id)}
-                  className={`px-2.5 py-1 text-xs font-medium whitespace-nowrap cursor-pointer transition-colors ${
-                    mode === m.id
-                      ? 'bg-[#222222] text-[#e8e6df]'
-                      : 'text-[#222222]/75 hover:text-[#222222]'
+                  onClick={() => setActiveCluster(cl.id)}
+                  className={`px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap hidden sm:inline-block ${
+                    activeCluster === cl.id
+                      ? 'bg-[#1a253d] text-[#f0eee9]'
+                      : 'text-[#9aa6bc] hover:text-[#f0eee9]'
                   }`}
                 >
-                  {m.label}
+                  {cl.name}
                 </button>
               ))}
             </div>
-
-            <button
-              type="button"
-              disabled={mode === 'linear' || diagrams.length === 0}
-              onClick={handleRerollAll}
-              className="px-3 py-1.5 text-xs font-medium bg-[#d7d5ce] border border-[#222222]/25 text-[#222222] hover:bg-[#e2e0d9] disabled:opacity-40 transition-colors cursor-pointer whitespace-nowrap inline-flex items-center gap-1.5"
-            >
-              <Shuffle className="w-3.5 h-3.5" />
-              Re-arrange
-            </button>
-
-            <label className="inline-flex items-center gap-2 text-xs text-[#222222]/80 cursor-pointer select-none">
-              <input
-                type="checkbox"
-                checked={showCaptions}
-                onChange={(e) => setShowCaptions(e.target.checked)}
-                className="accent-[#222222] w-3.5 h-3.5 cursor-pointer"
-              />
-              <span>Captions</span>
-            </label>
-
-            <label className="inline-flex items-center gap-2 text-xs text-[#222222]/80 cursor-pointer select-none">
-              <input
-                type="checkbox"
-                checked={showOrder}
-                onChange={(e) => setShowOrder(e.target.checked)}
-                className="accent-[#222222] w-3.5 h-3.5 cursor-pointer"
-              />
-              <span>Reading order</span>
-            </label>
-
-            <label className="inline-flex items-center gap-2 text-xs text-[#222222]/80 cursor-pointer select-none">
-              <input
-                type="checkbox"
-                checked={transparentExport}
-                onChange={(e) => setTransparentExport(e.target.checked)}
-                className="accent-[#222222] w-3.5 h-3.5 cursor-pointer"
-              />
-              <span>Transparent bg</span>
-            </label>
-
-            <button
-              type="button"
-              disabled={diagrams.length === 0}
-              onClick={() =>
-                exportAstronymicHandoutSvg(diagrams, runeStyle, {
-                  showCaptions,
-                  showOrder,
-                  highlightStart: showOrder,
-                  transparent: transparentExport,
-                })
-              }
-              className="px-3 py-1.5 text-xs font-medium bg-[#d7d5ce] border border-[#222222]/25 text-[#222222] hover:bg-[#e2e0d9] disabled:opacity-40 transition-colors cursor-pointer whitespace-nowrap inline-flex items-center gap-1.5"
-            >
-              <Download className="w-3.5 h-3.5" />
-              Handout SVG
-            </button>
-
-            <button
-              type="button"
-              disabled={diagrams.length === 0}
-              onClick={() =>
-                exportAstronymicHandoutPng(diagrams, runeStyle, {
-                  showCaptions,
-                  showOrder,
-                  highlightStart: showOrder,
-                  transparent: transparentExport,
-                })
-              }
-              className="px-3 py-1.5 text-xs font-medium bg-[#222222] text-[#e8e6df] hover:bg-[#333333] disabled:opacity-40 transition-colors cursor-pointer whitespace-nowrap inline-flex items-center gap-1.5"
-            >
-              <Download className="w-3.5 h-3.5" />
-              Handout PNG
-            </button>
-          </div>
+          )}
         </div>
 
-        <div className="grid grid-cols-1 lg:grid-cols-[310px_minmax(0,1fr)] gap-5 items-stretch">
-          {/* Input box */}
-          <div className="flex flex-col gap-2">
-            <label
-              htmlFor="astronymic-words-input"
-              className="text-xs font-medium text-[#222222]/75"
-            >
-              Words, Names, or Headers
-            </label>
-            <textarea
-              id="astronymic-words-input"
-              rows={5}
-              value={text}
-              onChange={(e) => setText(e.target.value)}
-              placeholder="Type words to chart as Astronymic constellations..."
-              className="w-full flex-1 min-h-[140px] p-3 text-sm font-mono bg-[#dcdad2] border border-[#222222]/20 text-[#222222] placeholder:text-[#222222]/40 focus:outline-none focus:border-[#222222] resize-y"
+        {mode === 'explore' && activeCluster && (
+          <div className="text-xs text-[#9aa6bc] pl-0.5 hidden sm:block">
+            {UNIVERSE_CLUSTERS.find((c) => c.id === activeCluster)?.subtitle}
+          </div>
+        )}
+      </div>
+
+      {/* Top-Right Compact Utility Actions */}
+      <div className="pointer-events-auto absolute top-4 right-4 sm:right-6 z-20 flex items-center gap-1.5">
+        <button
+          type="button"
+          onClick={() => {
+            setShowSearch((v) => !v);
+            setShowAppearance(false);
+          }}
+          aria-pressed={showSearch}
+          className={`px-3 py-1.5 text-xs font-medium border transition-colors cursor-pointer whitespace-nowrap inline-flex items-center gap-1.5 ${
+            showSearch
+              ? 'bg-[#1a253d] border-[#7da8e6]/60 text-[#f0eee9]'
+              : 'bg-[#0a0f1c]/88 border-[#bacce8]/18 text-[#c9d3e6] hover:text-[#f0eee9] hover:border-[#bacce8]/35'
+          }`}
+        >
+          <Search className="w-3.5 h-3.5" />
+          <span className="hidden sm:inline">Constellations</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setShowAlphabet(true)}
+          className="px-3 py-1.5 text-xs font-medium bg-[#0a0f1c]/88 border border-[#bacce8]/18 text-[#c9d3e6] hover:text-[#f0eee9] hover:border-[#bacce8]/35 transition-colors cursor-pointer whitespace-nowrap inline-flex items-center gap-1.5"
+        >
+          <BookOpen className="w-3.5 h-3.5" />
+          <span className="hidden sm:inline">Alphabet</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            setShowAppearance((v) => !v);
+            setShowSearch(false);
+            setDockCollapsed(false);
+          }}
+          aria-pressed={showAppearance}
+          className={`px-3 py-1.5 text-xs font-medium border transition-colors cursor-pointer whitespace-nowrap inline-flex items-center gap-1.5 ${
+            showAppearance
+              ? 'bg-[#1a253d] border-[#7da8e6]/60 text-[#f0eee9]'
+              : 'bg-[#0a0f1c]/88 border-[#bacce8]/18 text-[#c9d3e6] hover:text-[#f0eee9] hover:border-[#bacce8]/35'
+          }`}
+        >
+          <SlidersHorizontal className="w-3.5 h-3.5" />
+          <span className="hidden sm:inline">Optics</span>
+        </button>
+      </div>
+
+      {/* Contextual Search & Saved Constellations Drawer (Top-Right Popover) */}
+      {showSearch && (
+        <div className="pointer-events-auto absolute top-14 right-4 sm:right-6 z-30 w-[min(360px,calc(100vw-2rem))] max-h-[65vh] bg-[#0a0f1c]/95 border border-[#bacce8]/22 flex flex-col overflow-hidden">
+          <div className="p-3 border-b border-[#bacce8]/12 flex items-center gap-2">
+            <Search className="w-3.5 h-3.5 text-[#9aa6bc] shrink-0" />
+            <input
+              type="text"
+              autoFocus
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Search constellations or clusters..."
+              className="flex-1 bg-transparent text-xs text-[#f0eee9] placeholder:text-[#657087] focus:outline-none"
             />
-            <div className="flex items-center justify-between text-[11px] text-[#222222]/55">
-              <span>Click a constellation card to re-roll its shape</span>
-              <button
-                type="button"
-                onClick={() => setText('')}
-                className="underline hover:text-[#222222] cursor-pointer"
-              >
-                Clear text
-              </button>
-            </div>
+            <button
+              type="button"
+              onClick={() => setShowSearch(false)}
+              aria-label="Close constellations list"
+              className="p-1 text-[#9aa6bc] hover:text-[#f0eee9] cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
           </div>
 
-          {/* Live Constellation Preview Grid */}
-          <div className="min-h-[240px] p-5 bg-[#d6d4cc] border border-[#222222]/15 flex flex-col justify-center">
-            {diagrams.length === 0 ? (
-              <div className="flex-1 flex items-center justify-center text-xs text-[#222222]/50">
-                Type words on the left to chart Astronymic constellations.
-              </div>
-            ) : (
-              <div
-                className={`grid gap-4 ${
-                  diagrams.length === 1
-                    ? 'grid-cols-1'
-                    : 'grid-cols-1 md:grid-cols-2'
+          <div className="px-3 py-2 border-b border-[#bacce8]/10 flex items-center justify-between text-xs">
+            <div className="inline-flex gap-1">
+              <button
+                type="button"
+                onClick={() => setSearchFilter('all')}
+                className={`px-2 py-0.5 cursor-pointer transition-colors ${
+                  searchFilter === 'all'
+                    ? 'text-[#f0eee9] bg-[#1a253d]'
+                    : 'text-[#9aa6bc] hover:text-[#f0eee9]'
                 }`}
               >
-                {diagrams.map((diagram, idx) => (
-                  <ConstellationCardCanvas
-                    key={`astro-${idx}-${diagram.word}`}
-                    diagram={diagram}
-                    style={runeStyle}
-                    showCaption={showCaptions}
-                    showOrder={showOrder}
-                    singleWord={diagrams.length === 1}
-                    onRerollWord={() => handleRerollWord(idx)}
-                  />
-                ))}
+                All ({messages.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setSearchFilter('mine')}
+                className={`px-2 py-0.5 cursor-pointer transition-colors ${
+                  searchFilter === 'mine'
+                    ? 'text-[#f0eee9] bg-[#1a253d]'
+                    : 'text-[#9aa6bc] hover:text-[#f0eee9]'
+                }`}
+              >
+                Created ({messages.filter((m) => m.isUserCreated).length})
+              </button>
+            </div>
+            <span className="font-mono text-[11px] text-[#657087]">
+              Select to approach
+            </span>
+          </div>
+
+          <div className="overflow-y-auto divide-y divide-[#bacce8]/10">
+            {filteredMessages.length === 0 ? (
+              <div className="px-4 py-6 text-center text-xs text-[#657087]">
+                No matching constellations found.
               </div>
+            ) : (
+              filteredMessages.map((msg) => {
+                const cl = UNIVERSE_CLUSTERS.find((c) => c.id === msg.cluster);
+                const isRevealed = msg.isUserCreated || revealedIds.has(msg.id);
+                return (
+                  <button
+                    key={msg.id}
+                    type="button"
+                    onClick={() => handleSelectMessage(msg.id)}
+                    className={`w-full px-3.5 py-2.5 text-left hover:bg-[#141d31] transition-colors cursor-pointer flex items-center justify-between gap-3 ${
+                      selectedMessageId === msg.id ? 'bg-[#141d31]' : ''
+                    }`}
+                  >
+                    <div className="min-w-0">
+                      <div className="font-display text-xs font-medium text-[#f0eee9] truncate">
+                        {msg.title}
+                      </div>
+                      <div className="text-[11px] text-[#9aa6bc] flex items-center gap-1.5 mt-0.5 truncate">
+                        <span>{cl?.name ?? 'Space'}</span>
+                        <span aria-hidden="true">·</span>
+                        <span className="font-mono">
+                          {isRevealed
+                            ? msg.text
+                            : `${splitAstronymicWords(msg.text).join('').length} stars`}
+                        </span>
+                      </div>
+                    </div>
+                    <span
+                      className="w-2 h-2 shrink-0"
+                      style={{
+                        backgroundColor: STAR_ACCENT_PALETTE[msg.accent].swatch,
+                      }}
+                      aria-hidden="true"
+                    />
+                  </button>
+                );
+              })
             )}
           </div>
         </div>
-      </section>
+      )}
 
-      {/* Section 2: Astronymic Alphabet Reference (Vowels Box + Consonants) */}
-      <section className="flex flex-col gap-4 pt-2 border-t border-[#222222]/15">
-        <div className="flex flex-wrap items-baseline justify-between gap-2">
-          <div>
-            <h2 className="text-sm font-semibold text-[#222222]">
-              Astronymic Alphabet Reference
-            </h2>
-            <p className="text-xs text-[#222222]/60">
-              Clockwise at branches · Up/Down orientation distinguishes B/C, P/Q,
-              E/I, O/U, and Z/G · I and J share one downward star · No vertical
-              lines.
-            </p>
-          </div>
-          <span className="text-xs font-mono text-[#222222]/60">
-            Selected: {selectedGlyph} ({selectedDef?.category}
-            {selectedDef?.note ? ` · ${selectedDef.note}` : ''})
-          </span>
-        </div>
-
-        <div className="grid grid-cols-1 lg:grid-cols-[235px_minmax(0,1fr)] gap-5 items-start">
-          {/* Boxed Vowels Column (matching reference sheet) */}
-          <div className="p-3 bg-[#d5d3cb] border-2 border-[#222222] flex flex-col gap-2">
-            <div className="text-xs font-mono font-semibold text-[#222222]/70 pb-1 border-b border-[#222222]/15">
-              Vowels
+      {/* Layer 1: Floating Editorial Human-Language Input (Compose Mode) */}
+      {mode === 'compose' && (
+        <div
+          className={`pointer-events-none absolute inset-x-0 bottom-[118px] sm:bottom-[108px] z-20 flex flex-col items-center px-4 transition-opacity duration-500 ${
+            composePhase === 'casting' ? 'opacity-0' : 'opacity-100'
+          }`}
+        >
+          <div className="pointer-events-auto w-full max-w-[640px] flex flex-col items-center gap-2">
+            <label htmlFor="astro-live-input" className="sr-only">
+              Write a message to form stars
+            </label>
+            <input
+              ref={composeInputRef}
+              id="astro-live-input"
+              type="text"
+              value={composeText}
+              onChange={(e) => setComposeText(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && composeWords.length > 0) {
+                  e.preventDefault();
+                  setComposePhase('casting');
+                }
+              }}
+              placeholder="Write a word or message into the dark..."
+              autoComplete="off"
+              spellCheck={false}
+              className="w-full text-center font-display text-xl sm:text-2xl font-medium tracking-wide bg-transparent border-b border-[#bacce8]/25 focus:border-[#7da8e6] text-[#f0eee9] placeholder:text-[#657087] py-2 px-3 focus:outline-none transition-colors"
+            />
+            <div className="flex items-center gap-2 text-[11px] font-mono text-[#9aa6bc]">
+              <span>
+                {composeWords.length === 0
+                  ? 'Each letter materializes into its Astronymic star glyph'
+                  : `${composeWords.length} ${composeWords.length === 1 ? 'word' : 'words'} · ${composeWords.join('').length} stars`}
+              </span>
+              {composeWords.length > 0 && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span>Press Enter when ready to place in universe</span>
+                </>
+              )}
             </div>
-            <div className="grid grid-cols-2 sm:grid-cols-5 lg:grid-cols-1 gap-1.5">
-              {ASTRONYMIC_VOWELS.map((ch) => (
-                <button
-                  key={ch}
-                  type="button"
-                  onClick={() => handleInsertChar(ch)}
-                  title={`Append ${ch}`}
-                  className={`flex items-center justify-between gap-2 px-2.5 py-1 border transition-colors cursor-pointer ${
-                    selectedGlyph === ch
-                      ? 'bg-[#e3e1da] border-[#222222]'
-                      : 'bg-transparent border-transparent hover:bg-[#e0ded6] hover:border-[#222222]/25'
-                  }`}
-                >
-                  <span className="text-sm font-mono font-semibold text-[#222222]">
-                    {ch}
+          </div>
+        </div>
+      )}
+
+      {/* Quiet Spacecraft-Inspired Coordinate Readout (Bottom-Left) */}
+      <div className="pointer-events-auto hidden md:flex items-center gap-3 absolute bottom-5 left-6 z-20 text-[11px] font-mono tabular-nums text-[#8e9bb2]">
+        <span className="inline-flex items-center gap-1.5">
+          <Compass className="w-3.5 h-3.5 text-[#7da8e6]/80" />
+          <span>RA {navReadout.ra}</span>
+        </span>
+        <span aria-hidden="true">·</span>
+        <span>DEC {navReadout.dec}</span>
+        <span aria-hidden="true">·</span>
+        <span>{navReadout.dist}</span>
+        {mode === 'explore' && (
+          <button
+            type="button"
+            onClick={() => {
+              setActiveCluster(null);
+              flyCamera(OVERVIEW_CAMERA, OVERVIEW_TARGET);
+            }}
+            title="Reset camera to universe overview"
+            className="ml-1 p-1 text-[#8e9bb2] hover:text-[#f0eee9] transition-colors cursor-pointer"
+          >
+            <RotateCcw className="w-3 h-3" />
+          </button>
+        )}
+      </div>
+
+      {/* Unified Collapsible Bottom Control Dock (Zero Center Occlusion) */}
+      <div className="pointer-events-none fixed sm:absolute bottom-4 left-1/2 -translate-x-1/2 z-20 w-[min(920px,calc(100vw-1.5rem))] flex flex-col items-center gap-1.5">
+        {/* Collapse / Expand toggle */}
+        <button
+          type="button"
+          onClick={() => setDockCollapsed((v) => !v)}
+          className="pointer-events-auto px-3 py-1 text-[11px] font-mono bg-[#0a0f1c]/88 border border-[#bacce8]/16 text-[#9aa6bc] hover:text-[#f0eee9] transition-colors cursor-pointer inline-flex items-center gap-1"
+        >
+          {dockCollapsed ? (
+            <>
+              <ChevronUp className="w-3 h-3" />
+              Show Controls
+            </>
+          ) : (
+            <>
+              <ChevronDown className="w-3 h-3" />
+              Hide Controls
+            </>
+          )}
+        </button>
+
+        {!dockCollapsed && (
+          <div className="pointer-events-auto w-full bg-[#0a0f1c]/94 border border-[#bacce8]/20 flex flex-col">
+            {/* Optional Optics / Visual Atmosphere Controls Drawer */}
+            {showAppearance && (
+              <div className="px-4 py-3 border-b border-[#bacce8]/14 grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-3 items-center text-[11px]">
+                <label className="flex flex-col gap-1 text-[#9aa6bc]">
+                  <span className="flex justify-between font-mono">
+                    <span>Starlight</span>
+                    <span className="tabular-nums text-[#f0eee9]">
+                      {Math.round(visualSettings.starIntensity * 100)}%
+                    </span>
                   </span>
-                  <GlyphTileCanvas
-                    char={ch}
-                    style={runeStyle}
-                    width={126}
-                    height={44}
+                  <input
+                    type="range"
+                    min={0.55}
+                    max={1.55}
+                    step={0.05}
+                    value={visualSettings.starIntensity}
+                    onChange={(e) =>
+                      setVisualSettings((s) => ({
+                        ...s,
+                        starIntensity: Number(e.target.value),
+                      }))
+                    }
+                    className="accent-[#7da8e6] cursor-pointer"
                   />
-                </button>
-              ))}
-            </div>
-          </div>
+                </label>
 
-          {/* Consonants Grid */}
-          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5 gap-2.5">
-            {ASTRONYMIC_CONSONANTS.map((ch) => (
-              <button
-                key={ch}
-                type="button"
-                onClick={() => handleInsertChar(ch)}
-                title={`Append ${ch}`}
-                className={`flex flex-col items-center justify-between py-2 px-2 border transition-colors cursor-pointer ${
-                  selectedGlyph === ch
-                    ? 'bg-[#e3e1da] border-2 border-[#222222]'
-                    : 'bg-[#d5d3cb] border-[#222222]/15 hover:bg-[#dddcd4] hover:border-[#222222]/40'
-                }`}
-              >
-                <div className="h-[58px] flex items-center justify-center">
-                  <GlyphTileCanvas
-                    char={ch}
-                    style={runeStyle}
-                    width={124}
-                    height={56}
+                <label className="flex flex-col gap-1 text-[#9aa6bc]">
+                  <span className="flex justify-between font-mono">
+                    <span>Star Size</span>
+                    <span className="tabular-nums text-[#f0eee9]">
+                      {visualSettings.starSize.toFixed(1)}×
+                    </span>
+                  </span>
+                  <input
+                    type="range"
+                    min={0.65}
+                    max={1.45}
+                    step={0.05}
+                    value={visualSettings.starSize}
+                    onChange={(e) =>
+                      setVisualSettings((s) => ({
+                        ...s,
+                        starSize: Number(e.target.value),
+                      }))
+                    }
+                    className="accent-[#7da8e6] cursor-pointer"
                   />
+                </label>
+
+                <label className="flex flex-col gap-1 text-[#9aa6bc]">
+                  <span className="flex justify-between font-mono">
+                    <span>Lines</span>
+                    <span className="tabular-nums text-[#f0eee9]">
+                      {Math.round(visualSettings.lineOpacity * 100)}%
+                    </span>
+                  </span>
+                  <input
+                    type="range"
+                    min={0.25}
+                    max={1.0}
+                    step={0.05}
+                    value={visualSettings.lineOpacity}
+                    onChange={(e) =>
+                      setVisualSettings((s) => ({
+                        ...s,
+                        lineOpacity: Number(e.target.value),
+                      }))
+                    }
+                    className="accent-[#7da8e6] cursor-pointer"
+                  />
+                </label>
+
+                <label className="flex flex-col gap-1 text-[#9aa6bc]">
+                  <span className="flex justify-between font-mono">
+                    <span>Spacing</span>
+                    <span className="tabular-nums text-[#f0eee9]">
+                      {visualSettings.spacing.toFixed(2)}×
+                    </span>
+                  </span>
+                  <input
+                    type="range"
+                    min={0.85}
+                    max={1.35}
+                    step={0.05}
+                    value={visualSettings.spacing}
+                    onChange={(e) =>
+                      setVisualSettings((s) => ({
+                        ...s,
+                        spacing: Number(e.target.value),
+                      }))
+                    }
+                    className="accent-[#7da8e6] cursor-pointer"
+                  />
+                </label>
+
+                <label className="flex flex-col gap-1 text-[#9aa6bc]">
+                  <span className="flex justify-between font-mono">
+                    <span>Halo Glow</span>
+                    <span className="tabular-nums text-[#f0eee9]">
+                      {Math.round(visualSettings.glowIntensity * 100)}%
+                    </span>
+                  </span>
+                  <input
+                    type="range"
+                    min={0.2}
+                    max={1.45}
+                    step={0.05}
+                    value={visualSettings.glowIntensity}
+                    onChange={(e) =>
+                      setVisualSettings((s) => ({
+                        ...s,
+                        glowIntensity: Number(e.target.value),
+                      }))
+                    }
+                    className="accent-[#7da8e6] cursor-pointer"
+                  />
+                </label>
+
+                <label className="flex flex-col gap-1 text-[#9aa6bc]">
+                  <span className="flex justify-between font-mono">
+                    <span>Nebula</span>
+                    <span className="tabular-nums text-[#f0eee9]">
+                      {Math.round(visualSettings.atmosphere * 100)}%
+                    </span>
+                  </span>
+                  <input
+                    type="range"
+                    min={0}
+                    max={1}
+                    step={0.05}
+                    value={visualSettings.atmosphere}
+                    onChange={(e) =>
+                      setVisualSettings((s) => ({
+                        ...s,
+                        atmosphere: Number(e.target.value),
+                      }))
+                    }
+                    className="accent-[#7da8e6] cursor-pointer"
+                  />
+                </label>
+
+                <div className="flex flex-col gap-1.5">
+                  <div className="flex items-center justify-between font-mono text-[#9aa6bc]">
+                    <span>Tint</span>
+                    <button
+                      type="button"
+                      onClick={() => setVisualSettings(DEFAULT_VISUAL_SETTINGS)}
+                      className="text-[10px] underline hover:text-[#f0eee9] cursor-pointer"
+                    >
+                      Reset
+                    </button>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    {ACCENT_OPTIONS.map((acc) => (
+                      <button
+                        key={acc}
+                        type="button"
+                        onClick={() =>
+                          setVisualSettings((s) => ({ ...s, accent: acc }))
+                        }
+                        title={STAR_ACCENT_PALETTE[acc].label}
+                        aria-label={`Accent ${STAR_ACCENT_PALETTE[acc].label}`}
+                        className={`w-5 h-5 border transition-transform cursor-pointer ${
+                          visualSettings.accent === acc
+                            ? 'border-[#f0eee9] scale-105'
+                            : 'border-[#bacce8]/25 opacity-70 hover:opacity-100'
+                        }`}
+                        style={{
+                          backgroundColor: STAR_ACCENT_PALETTE[acc].swatch,
+                        }}
+                      />
+                    ))}
+                  </div>
                 </div>
-                <span className="mt-0.5 text-sm font-mono font-semibold text-[#222222]">
-                  {ch}
-                </span>
-              </button>
-            ))}
+              </div>
+            )}
+
+            {/* Main Mode-Specific Dock Content */}
+            {mode === 'explore' && (
+              <div className="px-4 py-2.5 flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-3 text-xs text-[#9aa6bc] min-w-0">
+                  <span className="font-display font-medium text-[#f0eee9] whitespace-nowrap">
+                    Astronymic Universe
+                  </span>
+                  <span aria-hidden="true" className="hidden sm:inline">
+                    ·
+                  </span>
+                  <span className="truncate hidden sm:inline">
+                    Drag to orbit · Scroll to zoom · Click any constellation to
+                    approach
+                  </span>
+                </div>
+
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={handleExploreNext}
+                    className="px-3 py-1.5 text-xs font-medium bg-[#131b2d] border border-[#bacce8]/20 text-[#d5dfef] hover:text-[#f0eee9] hover:border-[#bacce8]/40 transition-colors cursor-pointer whitespace-nowrap"
+                  >
+                    Visit Constellation
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleStartCompose}
+                    className="px-4 py-1.5 text-xs font-semibold bg-[#7da8e6] text-[#05080f] hover:bg-[#97bdf0] transition-colors cursor-pointer whitespace-nowrap inline-flex items-center gap-1.5"
+                  >
+                    <Sparkles className="w-3.5 h-3.5" />
+                    Write Message
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {mode === 'inspect' && selectedMessage && (
+              <div className="px-4 py-3 flex flex-col gap-3">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
+                      <h2 className="font-display text-base font-semibold text-[#f0eee9]">
+                        {selectedMessage.title}
+                      </h2>
+                      <span className="text-xs text-[#9aa6bc]">
+                        {selectedClusterMeta?.name ?? 'Deep Space'}
+                      </span>
+                      <span
+                        aria-hidden="true"
+                        className="text-xs text-[#657087]"
+                      >
+                        ·
+                      </span>
+                      <span className="text-xs font-mono tabular-nums text-[#9aa6bc]">
+                        {formatDate(selectedMessage.createdAt)}
+                      </span>
+                    </div>
+
+                    {selectedRevealed ? (
+                      <div className="mt-1.5 flex flex-wrap items-baseline gap-x-3 gap-y-1">
+                        <span className="font-display text-sm tracking-widest text-[#bfd8fb] uppercase">
+                          {selectedMessage.text}
+                        </span>
+                        {selectedMessage.authorNote && (
+                          <span className="text-xs text-[#9aa6bc]">
+                            {selectedMessage.authorNote}
+                          </span>
+                        )}
+                      </div>
+                    ) : (
+                      <p className="mt-1 text-xs text-[#8d99b0]">
+                        Written message concealed · Decipher the stars or reveal
+                        the script below.
+                      </p>
+                    )}
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => handleToggleReveal(selectedMessage.id)}
+                      className={`px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap inline-flex items-center gap-1.5 ${
+                        selectedRevealed
+                          ? 'bg-[#141d31] border border-[#bacce8]/22 text-[#f0eee9] hover:border-[#bacce8]/40'
+                          : 'bg-[#7da8e6] text-[#05080f] hover:bg-[#97bdf0]'
+                      }`}
+                    >
+                      {selectedRevealed ? (
+                        <>
+                          <EyeOff className="w-3.5 h-3.5" />
+                          Hide Message
+                        </>
+                      ) : (
+                        <>
+                          <Eye className="w-3.5 h-3.5" />
+                          Reveal Message
+                        </>
+                      )}
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setShowReadingOrder((v) => !v)}
+                      aria-pressed={showReadingOrder}
+                      className={`px-2.5 py-1.5 text-xs font-medium border transition-colors cursor-pointer whitespace-nowrap ${
+                        showReadingOrder
+                          ? 'bg-[#1a253d] border-[#7da8e6]/60 text-[#bfd8fb]'
+                          : 'bg-transparent border-[#bacce8]/18 text-[#c9d3e6] hover:text-[#f0eee9]'
+                      }`}
+                    >
+                      Order
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setMessages((prev) =>
+                          prev.map((m) =>
+                            m.id === selectedMessage.id
+                              ? { ...m, seedOffset: m.seedOffset + 1 }
+                              : m
+                          )
+                        )
+                      }
+                      title="Re-arrange constellation layout"
+                      className="px-2.5 py-1.5 text-xs font-medium bg-transparent border border-[#bacce8]/18 text-[#c9d3e6] hover:text-[#f0eee9] transition-colors cursor-pointer whitespace-nowrap inline-flex items-center gap-1"
+                    >
+                      <Shuffle className="w-3.5 h-3.5" />
+                      Re-arrange
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => handleEditMessage(selectedMessage)}
+                      className="px-2.5 py-1.5 text-xs font-medium bg-transparent border border-[#bacce8]/18 text-[#c9d3e6] hover:text-[#f0eee9] transition-colors cursor-pointer whitespace-nowrap inline-flex items-center gap-1"
+                    >
+                      <Pencil className="w-3.5 h-3.5" />
+                      Edit
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => handleExportActive('svg')}
+                      className="px-2.5 py-1.5 text-xs font-medium bg-transparent border border-[#bacce8]/18 text-[#c9d3e6] hover:text-[#f0eee9] transition-colors cursor-pointer whitespace-nowrap inline-flex items-center gap-1"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      SVG
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => handleExportActive('png')}
+                      className="px-2.5 py-1.5 text-xs font-medium bg-transparent border border-[#bacce8]/18 text-[#c9d3e6] hover:text-[#f0eee9] transition-colors cursor-pointer whitespace-nowrap inline-flex items-center gap-1"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      PNG
+                    </button>
+
+                    {selectedMessage.isUserCreated && (
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteMessage(selectedMessage.id)}
+                        title="Remove constellation from universe"
+                        className="p-1.5 text-[#9aa6bc] hover:text-[#d46a6a] border border-[#bacce8]/15 hover:border-[#d46a6a]/45 transition-colors cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {mode === 'compose' && composePhase === 'typing' && (
+              <div className="px-4 py-2.5 flex flex-wrap items-center justify-between gap-3">
+                <div className="flex flex-wrap items-center gap-2">
+                  <div
+                    className="inline-flex p-0.5 bg-[#0e1526] border border-[#bacce8]/16"
+                    role="tablist"
+                    aria-label="Constellation layout mode"
+                  >
+                    {LAYOUT_MODES.map((m) => (
+                      <button
+                        key={m.id}
+                        type="button"
+                        role="tab"
+                        aria-selected={composeLayoutMode === m.id}
+                        onClick={() => setComposeLayoutMode(m.id)}
+                        className={`px-2.5 py-1 text-xs font-medium whitespace-nowrap cursor-pointer transition-colors ${
+                          composeLayoutMode === m.id
+                            ? 'bg-[#1d2b47] text-[#f0eee9]'
+                            : 'text-[#9aa6bc] hover:text-[#f0eee9]'
+                        }`}
+                      >
+                        {m.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  <button
+                    type="button"
+                    disabled={
+                      composeLayoutMode === 'linear' || composeWords.length === 0
+                    }
+                    onClick={() => setComposeSeedOffset((n) => n + 1)}
+                    className="px-2.5 py-1.5 text-xs font-medium bg-transparent border border-[#bacce8]/18 text-[#c9d3e6] hover:text-[#f0eee9] disabled:opacity-35 transition-colors cursor-pointer whitespace-nowrap inline-flex items-center gap-1"
+                  >
+                    <Shuffle className="w-3.5 h-3.5" />
+                    Re-arrange
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setShowReadingOrder((v) => !v)}
+                    aria-pressed={showReadingOrder}
+                    className={`px-2.5 py-1.5 text-xs font-medium border transition-colors cursor-pointer whitespace-nowrap ${
+                      showReadingOrder
+                        ? 'bg-[#1a253d] border-[#7da8e6]/60 text-[#bfd8fb]'
+                        : 'bg-transparent border-[#bacce8]/18 text-[#c9d3e6] hover:text-[#f0eee9]'
+                    }`}
+                  >
+                    Reading Order
+                  </button>
+                </div>
+
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={handleReturnToUniverse}
+                    className="px-3 py-1.5 text-xs font-medium text-[#9aa6bc] hover:text-[#f0eee9] transition-colors cursor-pointer whitespace-nowrap"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    disabled={composeWords.length === 0}
+                    onClick={() => setComposePhase('casting')}
+                    className="px-4 py-1.5 text-xs font-semibold bg-[#7da8e6] text-[#05080f] hover:bg-[#97bdf0] disabled:opacity-35 transition-colors cursor-pointer whitespace-nowrap"
+                  >
+                    Finish &amp; Place
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {mode === 'compose' && composePhase === 'casting' && (
+              <div className="px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+                <div className="flex flex-wrap items-center gap-2.5 flex-1 min-w-[240px]">
+                  <input
+                    type="text"
+                    autoFocus
+                    value={composeTitle}
+                    onChange={(e) => setComposeTitle(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') handleSaveComposition();
+                    }}
+                    placeholder="Name this constellation..."
+                    maxLength={40}
+                    className="flex-1 min-w-[180px] px-3 py-1.5 text-xs font-display bg-[#0f1628] border border-[#bacce8]/25 text-[#f0eee9] placeholder:text-[#657087] focus:outline-none focus:border-[#7da8e6]"
+                  />
+
+                  <select
+                    value={composeCluster}
+                    onChange={(e) =>
+                      setComposeCluster(e.target.value as ClusterId)
+                    }
+                    aria-label="Destination cluster"
+                    className="px-2.5 py-1.5 text-xs bg-[#0f1628] border border-[#bacce8]/22 text-[#f0eee9] focus:outline-none focus:border-[#7da8e6] cursor-pointer"
+                  >
+                    {UNIVERSE_CLUSTERS.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.name}
+                      </option>
+                    ))}
+                  </select>
+
+                  <div className="flex items-center gap-1">
+                    {ACCENT_OPTIONS.map((acc) => (
+                      <button
+                        key={acc}
+                        type="button"
+                        onClick={() =>
+                          setVisualSettings((s) => ({ ...s, accent: acc }))
+                        }
+                        title={STAR_ACCENT_PALETTE[acc].label}
+                        className={`w-5 h-5 border cursor-pointer ${
+                          visualSettings.accent === acc
+                            ? 'border-[#f0eee9]'
+                            : 'border-[#bacce8]/20 opacity-65 hover:opacity-100'
+                        }`}
+                        style={{
+                          backgroundColor: STAR_ACCENT_PALETTE[acc].swatch,
+                        }}
+                      />
+                    ))}
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setComposePhase('typing')}
+                    className="px-3 py-1.5 text-xs font-medium bg-transparent border border-[#bacce8]/20 text-[#c9d3e6] hover:text-[#f0eee9] transition-colors cursor-pointer whitespace-nowrap"
+                  >
+                    Keep Writing
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleExportActive('png')}
+                    className="px-3 py-1.5 text-xs font-medium bg-transparent border border-[#bacce8]/20 text-[#c9d3e6] hover:text-[#f0eee9] transition-colors cursor-pointer whitespace-nowrap inline-flex items-center gap-1"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    PNG
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleSaveComposition}
+                    className="px-4 py-1.5 text-xs font-semibold bg-[#7da8e6] text-[#05080f] hover:bg-[#97bdf0] transition-colors cursor-pointer whitespace-nowrap"
+                  >
+                    {editingMessageId ? 'Save Changes' : 'Place in Universe'}
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
-        </div>
-      </section>
+        )}
+      </div>
+
+      {/* Astronymic Alphabet Reference Modal */}
+      {showAlphabet && (
+        <AstronymicAlphabetDrawer
+          runeStyle={runeStyle}
+          canInsert={mode === 'compose' && composePhase === 'typing'}
+          onInsertChar={(ch) => setComposeText((prev) => prev + ch)}
+          onClose={() => setShowAlphabet(false)}
+        />
+      )}
     </div>
   );
 }

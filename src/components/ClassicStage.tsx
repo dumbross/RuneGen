@@ -86,29 +86,29 @@ export function ClassicStage({
 
   if (mode === 'classic') {
     return (
-      <div className="w-full max-w-[960px] mx-auto px-6 py-10 flex flex-col items-center gap-8">
-        <div className="w-full flex flex-wrap items-center justify-between gap-4 pb-3 border-b border-[#222222]/15">
+      <div className="w-full max-w-[1060px] mx-auto px-6 py-10 flex flex-col items-center gap-8">
+        <div className="w-full flex flex-wrap items-end justify-between gap-4 pb-4 border-b border-[#bacce8]/12">
           <div>
-            <h1 className="text-base font-semibold text-[#222222]">
+            <h1 className="font-display text-lg font-semibold text-[#f0eee9]">
               Classic 24-Rune Alphabet
             </h1>
-            <p className="text-xs text-[#222222]/60">
-              Click any individual rune to replace it · Press Enter to
-              regenerate all
+            <p className="text-xs text-[#9aa6bc] mt-1">
+              Click any glyph to replace it with a distinct form · Press Enter
+              to regenerate the entire set.
             </p>
           </div>
 
           <button
             type="button"
             onClick={regenerate}
-            className="px-3.5 py-2 text-xs font-medium bg-[#222222] text-[#e8e6df] hover:bg-[#333333] transition-colors cursor-pointer whitespace-nowrap shrink-0 inline-flex items-center gap-1.5"
+            className="px-4 py-2 text-xs font-semibold bg-[#7da8e6] text-[#05080f] hover:bg-[#97bdf0] transition-colors cursor-pointer whitespace-nowrap shrink-0 inline-flex items-center gap-1.5"
           >
             <RefreshCw className="w-3.5 h-3.5" />
-            Regenerate
+            Regenerate Set
           </button>
         </div>
 
-        <div className="grid grid-cols-4 sm:grid-cols-8 gap-x-8 gap-y-8 py-6">
+        <div className="w-full grid grid-cols-4 sm:grid-cols-6 md:grid-cols-8 gap-4 py-4">
           {alphabet.map((rune, index) => (
             <button
               key={`classic-${index}`}
@@ -117,9 +117,14 @@ export function ClassicStage({
                 setAlphabet((prev) => replaceAlphabetRune(prev, index))
               }
               title="Click to replace this rune"
-              className="p-2 hover:bg-[#222222]/8 transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-[#222222]"
+              className="aspect-[4/5] bg-[#0c111d] border border-[#bacce8]/12 hover:bg-[#131c30] hover:border-[#7da8e6]/60 transition-colors cursor-pointer flex items-center justify-center focus-visible:outline-2 focus-visible:outline-[#7da8e6]"
             >
-              <RuneGlyph rune={rune} pixelSize={8} style={runeStyle} />
+              <RuneGlyph
+                rune={rune}
+                pixelSize={8}
+                style={runeStyle}
+                color="#f0eee9"
+              />
             </button>
           ))}
         </div>
@@ -128,24 +133,25 @@ export function ClassicStage({
   }
 
   return (
-    <div className="w-full max-w-[980px] mx-auto px-6 py-8 flex flex-col items-center gap-6">
-      <div className="w-full flex flex-wrap items-center justify-between gap-4 pb-3 border-b border-[#222222]/15">
-        <div className="flex flex-wrap items-center gap-3">
-          <h1 className="text-base font-semibold text-[#222222]">
+    <div className="w-full max-w-[1080px] mx-auto px-6 py-8 flex flex-col items-center gap-6">
+      <div className="w-full flex flex-wrap items-end justify-between gap-4 pb-4 border-b border-[#bacce8]/12">
+        <div>
+          <h1 className="font-display text-lg font-semibold text-[#f0eee9]">
             10×10 Rune Pool
           </h1>
-          <span className="text-xs text-[#222222]/60">
-            Click any rune to assign it directly to your Alphabet Table
-          </span>
+          <p className="text-xs text-[#9aa6bc] mt-1">
+            Explore one hundred procedural glyphs and click any form to assign
+            it directly to your alphabet table.
+          </p>
         </div>
 
-        <div className="flex items-center gap-3">
-          <label className="flex items-center gap-2 text-xs text-[#222222]/80">
+        <div className="flex flex-wrap items-center gap-3">
+          <label className="flex items-center gap-2 text-xs text-[#9aa6bc]">
             <span>Assign to</span>
             <select
               value={selectedChar}
               onChange={(e) => onSelectChar(e.target.value)}
-              className="px-2 py-1.5 text-xs font-mono font-semibold bg-[#d7d5ce] border border-[#222222]/25 text-[#222222] focus:outline-none focus:border-[#222222] cursor-pointer"
+              className="px-2.5 py-1.5 text-xs font-mono font-semibold bg-[#0e1525] border border-[#bacce8]/22 text-[#f0eee9] focus:outline-none focus:border-[#7da8e6] cursor-pointer"
             >
               {availableChars.map((ch) => (
                 <option key={ch} value={ch}>
@@ -156,15 +162,13 @@ export function ClassicStage({
           </label>
 
           {feedback && (
-            <span className="text-xs font-mono text-[#222222]/75">
-              {feedback}
-            </span>
+            <span className="text-xs font-mono text-[#bfd8fb]">{feedback}</span>
           )}
 
           <button
             type="button"
             onClick={regenerate}
-            className="px-3.5 py-2 text-xs font-medium bg-[#222222] text-[#e8e6df] hover:bg-[#333333] transition-colors cursor-pointer whitespace-nowrap shrink-0 inline-flex items-center gap-1.5"
+            className="px-4 py-2 text-xs font-semibold bg-[#7da8e6] text-[#05080f] hover:bg-[#97bdf0] transition-colors cursor-pointer whitespace-nowrap shrink-0 inline-flex items-center gap-1.5"
           >
             <RefreshCw className="w-3.5 h-3.5" />
             Roll 100
@@ -172,16 +176,21 @@ export function ClassicStage({
         </div>
       </div>
 
-      <div className="grid grid-cols-5 sm:grid-cols-10 gap-3 py-2">
+      <div className="w-full grid grid-cols-5 sm:grid-cols-10 gap-2.5 py-2">
         {tableRunes.map((rune, index) => (
           <button
             key={`pool-${index}`}
             type="button"
             onClick={() => handleAssignFromPool(rune)}
             title={`Assign to ${selectedChar}`}
-            className="p-3 bg-[#d5d3cb] border border-[#222222]/12 hover:bg-[#e3e1da] hover:border-[#222222] transition-colors cursor-pointer flex items-center justify-center focus-visible:outline-2 focus-visible:outline-[#222222]"
+            className="aspect-[5/6] bg-[#0c111d] border border-[#bacce8]/12 hover:bg-[#141e34] hover:border-[#7da8e6]/65 transition-colors cursor-pointer flex items-center justify-center focus-visible:outline-2 focus-visible:outline-[#7da8e6]"
           >
-            <RuneGlyph rune={rune} pixelSize={6} style={runeStyle} />
+            <RuneGlyph
+              rune={rune}
+              pixelSize={6}
+              style={runeStyle}
+              color="#eae7df"
+            />
           </button>
         ))}
       </div>

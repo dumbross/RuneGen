@@ -80,7 +80,6 @@ export function AlphabetTableBuilder({
     return [...base, ...customChars.filter((c) => !base.includes(c))];
   }, [preset, customChars]);
 
-  // Keep selectedChar inside visibleChars when switching preset
   useEffect(() => {
     if (!visibleChars.includes(selectedChar) && visibleChars.length > 0) {
       onSelectChar(visibleChars[0]);
@@ -105,7 +104,6 @@ export function AlphabetTableBuilder({
     rollPool(next);
   };
 
-  // Map rune key -> assigned character for quick duplicate awareness in the picker
   const assignedKeyToChar = useMemo(() => {
     const map = new Map<string, string>();
     for (const [char, rune] of Object.entries(assignments)) {
@@ -137,7 +135,6 @@ export function AlphabetTableBuilder({
       if (autoAdvance) {
         const currentIndex = visibleChars.indexOf(selectedChar);
         if (currentIndex !== -1) {
-          // Prefer next unlocked character in sequence
           for (let offset = 1; offset < visibleChars.length; offset++) {
             const nextChar =
               visibleChars[(currentIndex + offset) % visibleChars.length];
@@ -175,7 +172,6 @@ export function AlphabetTableBuilder({
     [isSelectedLocked, selectedRune, onAssignRune, selectedChar]
   );
 
-  // Keyboard navigation when not typing in an input
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
@@ -231,7 +227,14 @@ export function AlphabetTableBuilder({
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [visibleChars, selectedChar, lockedChars, onSelectChar, onAssignRune, rollPool]);
+  }, [
+    visibleChars,
+    selectedChar,
+    lockedChars,
+    onSelectChar,
+    onAssignRune,
+    rollPool,
+  ]);
 
   const handleAddCustomSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -243,15 +246,14 @@ export function AlphabetTableBuilder({
   };
 
   return (
-    <div className="w-full max-w-[1380px] mx-auto px-5 sm:px-8 py-6 grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_390px] gap-6 items-start">
-      {/* Left / Main Workspace: Character Alphabet Table + Live Preview */}
-      <section className="flex flex-col gap-5 min-w-0">
+    <div className="w-full max-w-[1440px] mx-auto px-4 sm:px-7 py-7 grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_396px] gap-8 items-start">
+      {/* Main Workspace: Character Alphabet Table + Live Preview */}
+      <section className="flex flex-col gap-6 min-w-0">
         {/* Table Controls Header */}
-        <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-[#222222]/15">
+        <div className="flex flex-wrap items-center justify-between gap-4 pb-4 border-b border-[#bacce8]/12">
           <div className="flex flex-wrap items-center gap-4">
-            {/* Character Set Segmented Control */}
             <div
-              className="inline-flex items-center p-1 bg-[#bfbdb5] border border-[#222222]/15"
+              className="inline-flex items-center p-0.5 bg-[#0c1220] border border-[#bacce8]/16"
               role="tablist"
               aria-label="Character set"
             >
@@ -270,8 +272,8 @@ export function AlphabetTableBuilder({
                   onClick={() => onPresetChange(tab.id)}
                   className={`px-3 py-1.5 text-xs font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
                     preset === tab.id
-                      ? 'bg-[#222222] text-[#e8e6df]'
-                      : 'text-[#222222]/75 hover:text-[#222222]'
+                      ? 'bg-[#1a253d] text-[#f0eee9]'
+                      : 'text-[#8c98ae] hover:text-[#f0eee9]'
                   }`}
                 >
                   {tab.label}
@@ -279,25 +281,23 @@ export function AlphabetTableBuilder({
               ))}
             </div>
 
-            {/* Quiet unboxed metadata */}
-            <div className="flex items-center gap-2 text-xs text-[#222222]/65 font-mono tabular-nums">
+            <div className="flex items-center gap-2 text-xs text-[#8c98ae] font-mono tabular-nums">
               <span>
                 {assignedCount}/{visibleChars.length} assigned
               </span>
               {lockedCount > 0 && (
                 <>
                   <span aria-hidden="true">·</span>
-                  <span>{lockedCount} locked</span>
+                  <span className="text-[#d46a6a]">{lockedCount} locked</span>
                 </>
               )}
             </div>
           </div>
 
-          {/* Bulk Table Actions */}
           <div className="flex flex-wrap items-center gap-2">
             <form
               onSubmit={handleAddCustomSubmit}
-              className="inline-flex items-center border border-[#222222]/20 bg-[#d7d5ce]"
+              className="inline-flex items-center border border-[#bacce8]/18 bg-[#0d1322]"
             >
               <input
                 type="text"
@@ -306,13 +306,13 @@ export function AlphabetTableBuilder({
                 placeholder="+"
                 aria-label="Add custom character"
                 maxLength={1}
-                className="w-8 px-2 py-1.5 text-xs font-mono text-center bg-transparent text-[#222222] placeholder:text-[#222222]/40 focus:outline-none"
+                className="w-8 px-2 py-1.5 text-xs font-mono text-center bg-transparent text-[#f0eee9] placeholder:text-[#657087] focus:outline-none"
               />
               <button
                 type="submit"
                 disabled={!customInput.trim()}
                 title="Add custom character to table"
-                className="px-2 py-1.5 text-xs font-medium border-l border-[#222222]/15 text-[#222222] hover:bg-[#222222]/10 disabled:opacity-40 cursor-pointer disabled:cursor-default whitespace-nowrap shrink-0 inline-flex items-center gap-1"
+                className="px-2.5 py-1.5 text-xs font-medium border-l border-[#bacce8]/14 text-[#d5dfef] hover:bg-[#162036] disabled:opacity-35 cursor-pointer disabled:cursor-default whitespace-nowrap shrink-0 inline-flex items-center gap-1"
               >
                 <Plus className="w-3.5 h-3.5" />
                 Add
@@ -322,16 +322,16 @@ export function AlphabetTableBuilder({
             <button
               type="button"
               onClick={() => onAutoFillEmpty(visibleChars)}
-              className="px-3 py-1.5 text-xs font-medium bg-[#d7d5ce] border border-[#222222]/20 text-[#222222] hover:bg-[#e2e0d9] transition-colors cursor-pointer whitespace-nowrap shrink-0 inline-flex items-center gap-1.5"
+              className="px-3 py-1.5 text-xs font-medium bg-[#0e1525] border border-[#bacce8]/18 text-[#e0e6f2] hover:border-[#7da8e6]/50 transition-colors cursor-pointer whitespace-nowrap shrink-0 inline-flex items-center gap-1.5"
             >
-              <Sparkles className="w-3.5 h-3.5" />
+              <Sparkles className="w-3.5 h-3.5 text-[#7da8e6]" />
               Fill Empty
             </button>
 
             <button
               type="button"
               onClick={() => onRandomizeUnlocked(visibleChars)}
-              className="px-3 py-1.5 text-xs font-medium bg-[#d7d5ce] border border-[#222222]/20 text-[#222222] hover:bg-[#e2e0d9] transition-colors cursor-pointer whitespace-nowrap shrink-0 inline-flex items-center gap-1.5"
+              className="px-3 py-1.5 text-xs font-medium bg-[#0e1525] border border-[#bacce8]/18 text-[#e0e6f2] hover:border-[#7da8e6]/50 transition-colors cursor-pointer whitespace-nowrap shrink-0 inline-flex items-center gap-1.5"
             >
               <Shuffle className="w-3.5 h-3.5" />
               Randomize
@@ -340,7 +340,7 @@ export function AlphabetTableBuilder({
             <button
               type="button"
               onClick={() => onClearUnlocked(visibleChars)}
-              className="px-3 py-1.5 text-xs font-medium bg-transparent border border-[#222222]/20 text-[#222222]/80 hover:text-[#7c3a2d] hover:border-[#7c3a2d]/50 transition-colors cursor-pointer whitespace-nowrap shrink-0 inline-flex items-center gap-1.5"
+              className="px-3 py-1.5 text-xs font-medium bg-transparent border border-[#bacce8]/14 text-[#9aa6bc] hover:text-[#d46a6a] hover:border-[#d46a6a]/45 transition-colors cursor-pointer whitespace-nowrap shrink-0 inline-flex items-center gap-1.5"
             >
               <Trash2 className="w-3.5 h-3.5" />
               Clear
@@ -367,29 +367,38 @@ export function AlphabetTableBuilder({
                   onClick={() => onSelectChar(char)}
                   aria-pressed={isSelected}
                   aria-label={`Character ${char}, ${rune ? 'assigned' : 'unassigned'}${isLocked ? ', locked' : ''}`}
-                  className={`w-full flex flex-col items-center justify-between pt-3.5 pb-2.5 px-2 transition-colors duration-150 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#222222] ${
+                  className={`w-full flex flex-col items-center justify-between pt-3.5 pb-2.5 px-2 transition-colors duration-150 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#7da8e6] ${
                     isSelected
-                      ? 'bg-[#e3e1da] border-2 border-[#222222]'
-                      : 'bg-[#d5d3cb] border border-[#222222]/15 hover:bg-[#dddcd4] hover:border-[#222222]/40'
+                      ? 'bg-[#141e34] border border-[#7da8e6]'
+                      : 'bg-[#0c111d] border border-[#bacce8]/12 hover:bg-[#111829] hover:border-[#bacce8]/30'
                   }`}
                 >
-                  <div className="h-[50px] flex items-center justify-center">
+                  <div className="h-[52px] flex items-center justify-center">
                     {rune ? (
-                      <RuneGlyph rune={rune} pixelSize={6} style={runeStyle} />
+                      <RuneGlyph
+                        rune={rune}
+                        pixelSize={6}
+                        style={runeStyle}
+                        color={isSelected ? '#f8f9fc' : '#e6e4de'}
+                      />
                     ) : (
-                      <span className="w-[34px] h-[46px] border border-dashed border-[#222222]/25 flex items-center justify-center text-xs font-mono text-[#222222]/30">
+                      <span className="w-[34px] h-[46px] border border-dashed border-[#bacce8]/18 flex items-center justify-center text-xs font-mono text-[#657087]">
                         —
                       </span>
                     )}
                   </div>
 
                   <div className="mt-2.5 flex items-center justify-center gap-1">
-                    <span className="text-sm font-mono font-semibold text-[#222222] tabular-nums leading-none">
+                    <span
+                      className={`text-sm font-mono font-semibold tabular-nums leading-none ${
+                        isSelected ? 'text-[#bfd8fb]' : 'text-[#c9d3e6]'
+                      }`}
+                    >
                       {char}
                     </span>
                     {isLocked && (
                       <Lock
-                        className="w-3 h-3 text-[#7c3a2d]"
+                        className="w-3 h-3 text-[#d46a6a]"
                         aria-label="Locked"
                       />
                     )}
@@ -405,7 +414,7 @@ export function AlphabetTableBuilder({
                     }}
                     title={`Remove ${char}`}
                     aria-label={`Remove custom character ${char}`}
-                    className="absolute top-1 right-1 p-0.5 text-[#222222]/45 hover:text-[#7c3a2d] opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity cursor-pointer"
+                    className="absolute top-1 right-1 p-0.5 text-[#657087] hover:text-[#d46a6a] opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity cursor-pointer"
                   >
                     <X className="w-3 h-3" />
                   </button>
@@ -416,13 +425,13 @@ export function AlphabetTableBuilder({
         </div>
 
         {/* Live Text Preview Strip */}
-        <div className="pt-4 border-t border-[#222222]/15 flex flex-col gap-3">
+        <div className="pt-5 border-t border-[#bacce8]/12 flex flex-col gap-3">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <label
               htmlFor="rune-preview-input"
-              className="text-sm font-semibold text-[#222222]"
+              className="font-display text-sm font-medium text-[#f0eee9]"
             >
-              Preview Text
+              Live Specimen
             </label>
             <input
               id="rune-preview-input"
@@ -430,13 +439,13 @@ export function AlphabetTableBuilder({
               value={previewText}
               onChange={(e) => setPreviewText(e.target.value)}
               placeholder="Type A–Z or 0–9 to test your runes..."
-              className="flex-1 min-w-[220px] max-w-md px-3 py-1.5 text-sm font-mono bg-[#dcdad2] border border-[#222222]/20 text-[#222222] placeholder:text-[#222222]/40 focus:outline-none focus:border-[#222222]"
+              className="flex-1 min-w-[220px] max-w-md px-3 py-1.5 text-sm font-mono bg-[#0c111d] border border-[#bacce8]/18 text-[#f0eee9] placeholder:text-[#657087] focus:outline-none focus:border-[#7da8e6]"
             />
           </div>
 
-          <div className="min-h-[84px] p-5 bg-[#d5d3cb] border border-[#222222]/15 flex flex-wrap items-center gap-x-3 gap-y-4">
+          <div className="min-h-[88px] p-5 bg-[#0b101b] border border-[#bacce8]/12 flex flex-wrap items-center gap-x-3.5 gap-y-4">
             {previewText.length === 0 ? (
-              <span className="text-xs text-[#222222]/50">
+              <span className="text-xs text-[#657087]">
                 Type characters above to preview them rendered in your assigned
                 alphabet.
               </span>
@@ -462,7 +471,12 @@ export function AlphabetTableBuilder({
                       title={`Character ${upper}`}
                       className="cursor-pointer hover:opacity-75 transition-opacity"
                     >
-                      <RuneGlyph rune={assigned} pixelSize={6} style={runeStyle} />
+                      <RuneGlyph
+                        rune={assigned}
+                        pixelSize={6}
+                        style={runeStyle}
+                        color="#f0eee9"
+                      />
                     </button>
                   );
                 }
@@ -475,7 +489,7 @@ export function AlphabetTableBuilder({
                       if (visibleChars.includes(upper)) onSelectChar(upper);
                     }}
                     title={`"${upper}" has no rune assigned`}
-                    className="w-[30px] h-[42px] border border-dashed border-[#222222]/25 flex items-center justify-center font-mono text-sm text-[#222222]/45 hover:border-[#222222]/60 cursor-pointer"
+                    className="w-[30px] h-[42px] border border-dashed border-[#bacce8]/20 flex items-center justify-center font-mono text-sm text-[#657087] hover:border-[#7da8e6] cursor-pointer"
                   >
                     {upper}
                   </button>
@@ -486,16 +500,16 @@ export function AlphabetTableBuilder({
         </div>
       </section>
 
-      {/* Right Column: Selected Character Inspector & Rune Picker Pool */}
-      <aside className="flex flex-col gap-5 lg:border-l lg:border-[#222222]/15 lg:pl-6">
+      {/* Right Column: Selected Character Inspector & Candidate Rune Pool */}
+      <aside className="flex flex-col gap-6 lg:border-l lg:border-[#bacce8]/12 lg:pl-7">
         {/* Selected Slot Inspector */}
-        <div className="flex flex-col gap-4 pb-5 border-b border-[#222222]/15">
+        <div className="flex flex-col gap-4 pb-6 border-b border-[#bacce8]/12">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-baseline gap-2.5">
-              <h2 className="text-sm font-semibold text-[#222222]">
+              <h2 className="font-display text-sm font-medium text-[#9aa6bc]">
                 Assign to
               </h2>
-              <span className="text-xl font-mono font-bold text-[#222222] leading-none">
+              <span className="text-2xl font-mono font-semibold text-[#f0eee9] leading-none">
                 {selectedChar}
               </span>
             </div>
@@ -506,8 +520,8 @@ export function AlphabetTableBuilder({
                 onClick={() => onToggleLock(selectedChar)}
                 className={`px-2.5 py-1.5 text-xs font-medium border transition-colors cursor-pointer whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 ${
                   isSelectedLocked
-                    ? 'bg-[#7c3a2d] border-[#7c3a2d] text-[#f2f0e9]'
-                    : 'bg-[#d7d5ce] border-[#222222]/20 text-[#222222] hover:bg-[#e2e0d9]'
+                    ? 'bg-[#2e161b] border-[#d46a6a]/70 text-[#f3b6b6]'
+                    : 'bg-[#0e1525] border-[#bacce8]/18 text-[#d5dfef] hover:border-[#bacce8]/40'
                 }`}
               >
                 {isSelectedLocked ? (
@@ -527,7 +541,7 @@ export function AlphabetTableBuilder({
                 type="button"
                 disabled={isSelectedLocked || !selectedRune}
                 onClick={() => onAssignRune(selectedChar, null)}
-                className="px-2.5 py-1.5 text-xs font-medium bg-transparent border border-[#222222]/20 text-[#222222]/80 hover:text-[#7c3a2d] hover:border-[#7c3a2d]/50 disabled:opacity-35 transition-colors cursor-pointer disabled:cursor-not-allowed whitespace-nowrap shrink-0"
+                className="px-2.5 py-1.5 text-xs font-medium bg-transparent border border-[#bacce8]/16 text-[#9aa6bc] hover:text-[#d46a6a] hover:border-[#d46a6a]/45 disabled:opacity-30 transition-colors cursor-pointer disabled:cursor-not-allowed whitespace-nowrap shrink-0"
               >
                 Clear
               </button>
@@ -536,15 +550,16 @@ export function AlphabetTableBuilder({
 
           <div className="flex items-start gap-4">
             <div className="flex flex-col items-center gap-2">
-              <div className="w-[96px] h-[112px] bg-[#d9d7cf] border border-[#222222]/20 flex items-center justify-center">
+              <div className="w-[98px] h-[114px] bg-[#0c111d] border border-[#bacce8]/16 flex items-center justify-center">
                 {selectedRune ? (
                   <RuneGlyph
                     rune={selectedRune}
                     pixelSize={11}
                     style={runeStyle}
+                    color="#f4f2ec"
                   />
                 ) : (
-                  <span className="text-sm font-mono text-[#222222]/30">—</span>
+                  <span className="text-sm font-mono text-[#657087]">—</span>
                 )}
               </div>
               <EditableRuneGrid
@@ -552,7 +567,7 @@ export function AlphabetTableBuilder({
                 disabled={isSelectedLocked}
                 onTogglePixel={handleTogglePixel}
               />
-              <span className="text-[11px] text-[#222222]/55">
+              <span className="text-[11px] text-[#7e8ba4]">
                 {isSelectedLocked ? 'Unlock to edit' : 'Edit skeleton'}
               </span>
             </div>
@@ -562,7 +577,7 @@ export function AlphabetTableBuilder({
                 type="button"
                 disabled={isSelectedLocked}
                 onClick={() => onRollSingle(selectedChar)}
-                className="w-full px-3 py-2 text-xs font-medium bg-[#222222] text-[#e8e6df] hover:bg-[#333333] disabled:opacity-40 transition-colors cursor-pointer disabled:cursor-not-allowed whitespace-nowrap inline-flex items-center justify-center gap-1.5"
+                className="w-full px-3 py-2 text-xs font-semibold bg-[#7da8e6] text-[#05080f] hover:bg-[#97bdf0] disabled:opacity-35 transition-colors cursor-pointer disabled:cursor-not-allowed whitespace-nowrap inline-flex items-center justify-center gap-1.5"
               >
                 <RefreshCw className="w-3.5 h-3.5" />
                 Roll New for {selectedChar}
@@ -577,7 +592,7 @@ export function AlphabetTableBuilder({
                     onAssignRune(selectedChar, selectedRune.mirrorX())
                   }
                   title="Flip horizontally"
-                  className="px-2 py-2 text-xs font-medium bg-[#d7d5ce] border border-[#222222]/20 text-[#222222] hover:bg-[#e2e0d9] disabled:opacity-35 transition-colors cursor-pointer disabled:cursor-not-allowed flex flex-col items-center gap-1"
+                  className="px-2 py-2 text-xs font-medium bg-[#0e1525] border border-[#bacce8]/16 text-[#d5dfef] hover:border-[#7da8e6]/50 disabled:opacity-30 transition-colors cursor-pointer disabled:cursor-not-allowed flex flex-col items-center gap-1"
                 >
                   <FlipHorizontal2 className="w-3.5 h-3.5" />
                   <span>Flip H</span>
@@ -591,7 +606,7 @@ export function AlphabetTableBuilder({
                     onAssignRune(selectedChar, selectedRune.mirrorY())
                   }
                   title="Flip vertically"
-                  className="px-2 py-2 text-xs font-medium bg-[#d7d5ce] border border-[#222222]/20 text-[#222222] hover:bg-[#e2e0d9] disabled:opacity-35 transition-colors cursor-pointer disabled:cursor-not-allowed flex flex-col items-center gap-1"
+                  className="px-2 py-2 text-xs font-medium bg-[#0e1525] border border-[#bacce8]/16 text-[#d5dfef] hover:border-[#7da8e6]/50 disabled:opacity-30 transition-colors cursor-pointer disabled:cursor-not-allowed flex flex-col items-center gap-1"
                 >
                   <FlipVertical2 className="w-3.5 h-3.5" />
                   <span>Flip V</span>
@@ -605,19 +620,19 @@ export function AlphabetTableBuilder({
                     onAssignRune(selectedChar, selectedRune.rotate180())
                   }
                   title="Rotate 180 degrees"
-                  className="px-2 py-2 text-xs font-medium bg-[#d7d5ce] border border-[#222222]/20 text-[#222222] hover:bg-[#e2e0d9] disabled:opacity-35 transition-colors cursor-pointer disabled:cursor-not-allowed flex flex-col items-center gap-1"
+                  className="px-2 py-2 text-xs font-medium bg-[#0e1525] border border-[#bacce8]/16 text-[#d5dfef] hover:border-[#7da8e6]/50 disabled:opacity-30 transition-colors cursor-pointer disabled:cursor-not-allowed flex flex-col items-center gap-1"
                 >
                   <RotateCw className="w-3.5 h-3.5" />
                   <span>180°</span>
                 </button>
               </div>
 
-              <label className="mt-1 flex items-center gap-2 text-xs text-[#222222]/80 cursor-pointer select-none">
+              <label className="mt-1 flex items-center gap-2 text-xs text-[#9aa6bc] cursor-pointer select-none">
                 <input
                   type="checkbox"
                   checked={autoAdvance}
                   onChange={(e) => setAutoAdvance(e.target.checked)}
-                  className="accent-[#222222] w-3.5 h-3.5 cursor-pointer"
+                  className="accent-[#7da8e6] w-3.5 h-3.5 cursor-pointer"
                 />
                 <span>Advance to next after pick</span>
               </label>
@@ -629,23 +644,23 @@ export function AlphabetTableBuilder({
         <div className="flex flex-col gap-3">
           <div className="flex items-center justify-between gap-2">
             <div>
-              <h3 className="text-sm font-semibold text-[#222222]">
-                Select a Rune
+              <h3 className="font-display text-sm font-medium text-[#f0eee9]">
+                Candidate Glyphs
               </h3>
-              <p className="text-xs text-[#222222]/60">
+              <p className="text-xs text-[#7e8ba4]">
                 Click any glyph to assign to {selectedChar}
               </p>
             </div>
 
             <div className="flex items-center gap-1.5">
-              <div className="inline-flex p-0.5 bg-[#bfbdb5] border border-[#222222]/15">
+              <div className="inline-flex p-0.5 bg-[#0c1220] border border-[#bacce8]/16">
                 <button
                   type="button"
                   onClick={() => handleToggleSymmetric(false)}
                   className={`px-2 py-1 text-[11px] font-medium whitespace-nowrap cursor-pointer transition-colors ${
                     !symmetricOnly
-                      ? 'bg-[#222222] text-[#e8e6df]'
-                      : 'text-[#222222]/75 hover:text-[#222222]'
+                      ? 'bg-[#1a253d] text-[#f0eee9]'
+                      : 'text-[#8c98ae] hover:text-[#f0eee9]'
                   }`}
                 >
                   All
@@ -655,8 +670,8 @@ export function AlphabetTableBuilder({
                   onClick={() => handleToggleSymmetric(true)}
                   className={`px-2 py-1 text-[11px] font-medium whitespace-nowrap cursor-pointer transition-colors ${
                     symmetricOnly
-                      ? 'bg-[#222222] text-[#e8e6df]'
-                      : 'text-[#222222]/75 hover:text-[#222222]'
+                      ? 'bg-[#1a253d] text-[#f0eee9]'
+                      : 'text-[#8c98ae] hover:text-[#f0eee9]'
                   }`}
                 >
                   Sym
@@ -667,7 +682,7 @@ export function AlphabetTableBuilder({
                 type="button"
                 onClick={() => rollPool()}
                 title="Generate new candidate runes (Enter or Space)"
-                className="px-2.5 py-1.5 text-xs font-medium bg-[#d7d5ce] border border-[#222222]/20 text-[#222222] hover:bg-[#e2e0d9] transition-colors cursor-pointer whitespace-nowrap shrink-0 inline-flex items-center gap-1"
+                className="px-2.5 py-1.5 text-xs font-medium bg-[#0e1525] border border-[#bacce8]/18 text-[#e0e6f2] hover:border-[#7da8e6]/50 transition-colors cursor-pointer whitespace-nowrap shrink-0 inline-flex items-center gap-1"
               >
                 <RefreshCw className="w-3.5 h-3.5" />
                 Roll
@@ -691,15 +706,20 @@ export function AlphabetTableBuilder({
                         ? `Already assigned to ${assignedTo} — click to assign to ${selectedChar}`
                         : `Assign to ${selectedChar}`
                   }
-                  className={`relative h-[54px] flex items-center justify-center border transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#222222] ${
+                  className={`relative h-[54px] flex items-center justify-center border transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#7da8e6] ${
                     isSelectedLocked
-                      ? 'bg-[#d1cfc7] border-[#222222]/10 opacity-50 cursor-not-allowed'
-                      : 'bg-[#d7d5ce] border-[#222222]/15 hover:bg-[#e5e3dc] hover:border-[#222222] cursor-pointer'
+                      ? 'bg-[#0a0f1a] border-[#bacce8]/08 opacity-45 cursor-not-allowed'
+                      : 'bg-[#0c111d] border-[#bacce8]/14 hover:bg-[#141e34] hover:border-[#7da8e6]/60 cursor-pointer'
                   }`}
                 >
-                  <RuneGlyph rune={rune} pixelSize={5} style={runeStyle} />
+                  <RuneGlyph
+                    rune={rune}
+                    pixelSize={5}
+                    style={runeStyle}
+                    color="#e6e4de"
+                  />
                   {assignedTo && (
-                    <span className="absolute top-0.5 right-1 text-[10px] font-mono font-semibold text-[#222222]/55 leading-none">
+                    <span className="absolute top-0.5 right-1 text-[10px] font-mono font-semibold text-[#7da8e6] leading-none">
                       {assignedTo}
                     </span>
                   )}
@@ -708,9 +728,9 @@ export function AlphabetTableBuilder({
             })}
           </div>
 
-          <p className="text-[11px] text-[#222222]/55">
-            Tip: Type a letter or number key to jump to that slot · Press Space
-            or Enter to roll new runes.
+          <p className="text-[11px] text-[#657087]">
+            Type a letter or number key to jump slots · Press Space or Enter to
+            roll new glyphs.
           </p>
         </div>
       </aside>

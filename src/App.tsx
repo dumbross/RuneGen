@@ -23,7 +23,7 @@ import { LanguageBar } from './components/LanguageBar';
 import { WillowScriptView } from './components/WillowScriptView';
 import { AstronymicView } from './components/AstronymicView';
 
-type AppView = 'builder' | 'pool' | 'classic';
+type RuneToolView = 'builder' | 'pool' | 'classic';
 
 export function App() {
   const initial = useMemo(() => loadLanguagesState(), []);
@@ -32,7 +32,12 @@ export function App() {
     initial.languages
   );
   const [activeLangId, setActiveLangId] = useState<string>(initial.activeId);
-  const [view, setView] = useState<AppView>('builder');
+  const [lastRuneLangId, setLastRuneLangId] = useState<string>(
+    () =>
+      initial.languages.find((l) => l.kind === 'runes')?.id ??
+      initial.languages[0].id
+  );
+  const [view, setView] = useState<RuneToolView>('builder');
   const [selectedChar, setSelectedChar] = useState<string>('A');
   const [refreshSignal, setRefreshSignal] = useState(0);
   const [showDictionaryModal, setShowDictionaryModal] = useState(false);
@@ -49,6 +54,12 @@ export function App() {
     () => languages.find((l) => l.id === activeLangId) ?? languages[0],
     [languages, activeLangId]
   );
+
+  useEffect(() => {
+    if (activeLanguage.kind === 'runes') {
+      setLastRuneLangId(activeLanguage.id);
+    }
+  }, [activeLanguage]);
 
   const isWillow = activeLanguage.kind === 'willowscript';
   const isAstronymic = activeLanguage.kind === 'astronymic';
@@ -73,6 +84,29 @@ export function App() {
     [updateActiveLanguage]
   );
 
+  const navigateToAstronymic = useCallback(() => {
+    const astro = languages.find((l) => l.kind === 'astronymic');
+    if (astro) setActiveLangId(astro.id);
+  }, [languages]);
+
+  const navigateToWillow = useCallback(() => {
+    const willow = languages.find((l) => l.kind === 'willowscript');
+    if (willow) setActiveLangId(willow.id);
+  }, [languages]);
+
+  const navigateToRuneView = useCallback(
+    (targetView: RuneToolView) => {
+      const targetRune =
+        languages.find((l) => l.id === lastRuneLangId && l.kind === 'runes') ??
+        languages.find((l) => l.kind === 'runes');
+      if (targetRune) {
+        setActiveLangId(targetRune.id);
+      }
+      setView(targetView);
+    },
+    [languages, lastRuneLangId]
+  );
+
   const handleCreateRuneLanguage = useCallback((name: string) => {
     const created = createNewRuneLanguage(name);
     setLanguages((prev) => [...prev, created]);
@@ -86,7 +120,8 @@ export function App() {
         const next = prev.filter((l) => l.id !== id);
         if (next.length === 0) return prev;
         if (activeLangId === id) {
-          setActiveLangId(next[0].id);
+          const fallbackRune = next.find((l) => l.kind === 'runes') ?? next[0];
+          setActiveLangId(fallbackRune.id);
         }
         return next;
       });
@@ -273,7 +308,6 @@ export function App() {
           style: imported.style,
         }));
       } else {
-        // Importing a Rune JSON while on WillowScript creates a new Rune language cleanly
         const created: RuneLanguage = {
           id: `rune-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
           kind: 'runes',
@@ -329,88 +363,123 @@ export function App() {
 
   return (
     <div
-      className="min-h-screen bg-[#cccac2] text-[#222222] flex flex-col"
+      className="min-h-screen bg-[#060911] text-[#f0eee9] flex flex-col"
       onContextMenu={handleWorkspaceContextMenu}
     >
-      {/* Three-Zone Top Bar */}
-      <header className="w-full border-b border-[#222222]/15 bg-[#cccac2]">
-        <div className="max-w-[1380px] mx-auto px-5 sm:px-8 h-14 flex items-center justify-between gap-8">
-          <span className="text-base font-bold tracking-tight text-[#222222] whitespace-nowrap shrink-0">
+      {/* Clean Three-Zone Top Bar */}
+      <header className="w-full border-b border-[#bacce8]/12 bg-[#070a12] relative z-30">
+        <div className="max-w-[1440px] mx-auto px-4 sm:px-7 h-14 flex items-center justify-between gap-8">
+          <button
+            type="button"
+            onClick={navigateToAstronymic}
+            className="font-display text-[15px] font-semibold tracking-tight text-[#f0eee9] hover:text-[#bfd8fb] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          >
             RuneGenerator
-          </span>
+          </button>
 
           <nav
-            className="flex items-center gap-6 text-sm font-medium"
+            className="flex items-center gap-5 sm:gap-7 text-xs sm:text-[13px] font-medium overflow-x-auto no-scrollbar"
             aria-label="Primary navigation"
           >
-            {isWillow ? (
-              <span className="py-1 whitespace-nowrap shrink-0 border-b-2 border-[#222222] text-[#222222]">
-                Composer &amp; Alphabet
-              </span>
-            ) : isAstronymic ? (
-              <span className="py-1 whitespace-nowrap shrink-0 border-b-2 border-[#222222] text-[#222222]">
-                Constellation &amp; Alphabet
-              </span>
-            ) : (
-              (
-                [
-                  { id: 'builder', label: 'Alphabet Table' },
-                  { id: 'pool', label: 'Rune Pool' },
-                  { id: 'classic', label: 'Classic Alphabet' },
-                ] as const
-              ).map((item) => (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => setView(item.id)}
-                  className={`py-1 whitespace-nowrap shrink-0 transition-colors cursor-pointer border-b-2 ${
-                    view === item.id
-                      ? 'border-[#222222] text-[#222222]'
-                      : 'border-transparent text-[#222222]/60 hover:text-[#222222]'
-                  }`}
-                >
-                  {item.label}
-                </button>
-              ))
-            )}
+            <button
+              type="button"
+              onClick={navigateToAstronymic}
+              className={`py-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer border-b-2 ${
+                isAstronymic
+                  ? 'border-[#7da8e6] text-[#f0eee9]'
+                  : 'border-transparent text-[#8c98ae] hover:text-[#f0eee9]'
+              }`}
+            >
+              Astronymic
+            </button>
+
+            <button
+              type="button"
+              onClick={() => navigateToRuneView('builder')}
+              className={`py-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer border-b-2 ${
+                activeRuneLang && view === 'builder'
+                  ? 'border-[#7da8e6] text-[#f0eee9]'
+                  : 'border-transparent text-[#8c98ae] hover:text-[#f0eee9]'
+              }`}
+            >
+              Alphabet Table
+            </button>
+
+            <button
+              type="button"
+              onClick={() => navigateToRuneView('pool')}
+              className={`py-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer border-b-2 ${
+                activeRuneLang && view === 'pool'
+                  ? 'border-[#7da8e6] text-[#f0eee9]'
+                  : 'border-transparent text-[#8c98ae] hover:text-[#f0eee9]'
+              }`}
+            >
+              Rune Pool
+            </button>
+
+            <button
+              type="button"
+              onClick={() => navigateToRuneView('classic')}
+              className={`py-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer border-b-2 ${
+                activeRuneLang && view === 'classic'
+                  ? 'border-[#7da8e6] text-[#f0eee9]'
+                  : 'border-transparent text-[#8c98ae] hover:text-[#f0eee9]'
+              }`}
+            >
+              Classic
+            </button>
+
+            <button
+              type="button"
+              onClick={navigateToWillow}
+              className={`py-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer border-b-2 ${
+                isWillow
+                  ? 'border-[#7da8e6] text-[#f0eee9]'
+                  : 'border-transparent text-[#8c98ae] hover:text-[#f0eee9]'
+              }`}
+            >
+              WillowScript
+            </button>
           </nav>
 
           <button
             type="button"
             onClick={() => setShowDictionaryModal(true)}
-            className="px-4 py-2 text-xs font-medium bg-[#222222] text-[#e8e6df] hover:bg-[#333333] transition-colors cursor-pointer whitespace-nowrap shrink-0 inline-flex items-center gap-1.5"
+            className="px-3.5 py-2 text-xs font-medium bg-[#121a2b] border border-[#bacce8]/22 text-[#f0eee9] hover:border-[#7da8e6]/60 hover:bg-[#182238] transition-colors cursor-pointer whitespace-nowrap shrink-0 inline-flex items-center gap-1.5"
           >
-            <Download className="w-3.5 h-3.5" />
-            Export Dictionary
+            <Download className="w-3.5 h-3.5 text-[#7da8e6]" />
+            <span>Export</span>
           </button>
         </div>
       </header>
 
-      {/* Multi-Language Switcher Bar */}
-      <LanguageBar
-        languages={languages}
-        activeId={activeLanguage.id}
-        onSelect={setActiveLangId}
-        onCreateRuneLanguage={handleCreateRuneLanguage}
-        onDeleteLanguage={handleDeleteLanguage}
-      />
+      {/* Contextual Language & Style Toolbars (Recede completely during Astronymic Universe immersion) */}
+      {!isAstronymic && (
+        <>
+          <LanguageBar
+            languages={languages}
+            activeId={activeLanguage.id}
+            onSelect={setActiveLangId}
+            onCreateRuneLanguage={handleCreateRuneLanguage}
+            onDeleteLanguage={handleDeleteLanguage}
+          />
+          <StyleToolbar
+            style={activeLanguage.style}
+            onToggleStyle={handleToggleStyle}
+            languageKind={activeLanguage.kind}
+          />
+        </>
+      )}
 
-      {/* Live Stroke Style Controls */}
-      <StyleToolbar
-        style={activeLanguage.style}
-        onToggleStyle={handleToggleStyle}
-        languageKind={activeLanguage.kind}
-      />
-
-      {/* Main Content */}
+      {/* Main Experience Stage */}
       <main className="flex-1 w-full">
-        {isWillow ? (
-          <WillowScriptView runeStyle={activeLanguage.style} />
-        ) : isAstronymic ? (
+        {isAstronymic ? (
           <AstronymicView
             runeStyle={activeLanguage.style}
             refreshSignal={refreshSignal}
           />
+        ) : isWillow ? (
+          <WillowScriptView runeStyle={activeLanguage.style} />
         ) : activeRuneLang && view === 'builder' ? (
           <AlphabetTableBuilder
             preset={activeRuneLang.preset}
@@ -444,7 +513,7 @@ export function App() {
         ) : null}
       </main>
 
-      {/* Watabou-style Right-Click Context Menu */}
+      {/* Right-Click Quick Style Menu */}
       {contextMenu && (
         <StyleContextMenu
           x={contextMenu.x}
@@ -457,7 +526,7 @@ export function App() {
         />
       )}
 
-      {/* Export / Import Dictionary Modal */}
+      {/* Export / Import Dictionary & Font Modal */}
       {showDictionaryModal && (
         <DictionaryModal
           languageKind={activeLanguage.kind}

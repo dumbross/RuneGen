@@ -237,7 +237,7 @@ export function DictionaryModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-[#222222]/45 flex items-center justify-center p-4"
+      className="fixed inset-0 z-50 bg-[#03050a]/75 flex items-center justify-center p-4"
       role="dialog"
       aria-modal="true"
       aria-labelledby="dictionary-modal-title"
@@ -245,20 +245,20 @@ export function DictionaryModal({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="w-full max-w-[540px] bg-[#d5d3cb] border-2 border-[#222222] text-[#222222] flex flex-col max-h-[90vh] overflow-y-auto">
+      <div className="w-full max-w-[560px] bg-[#0b101d] border border-[#bacce8]/24 text-[#f0eee9] flex flex-col max-h-[90vh] overflow-y-auto">
         {/* Modal Header */}
-        <div className="px-6 py-4 border-b border-[#222222]/20 flex items-center justify-between gap-4">
+        <div className="px-6 py-4 border-b border-[#bacce8]/14 flex items-center justify-between gap-4">
           <h2
             id="dictionary-modal-title"
-            className="text-base font-semibold text-[#222222]"
+            className="font-display text-base font-semibold text-[#f0eee9]"
           >
-            Export & Import Dictionary
+            Export &amp; Import Dictionary
           </h2>
           <button
             type="button"
             onClick={onClose}
             aria-label="Close modal"
-            className="p-1.5 text-[#222222]/70 hover:text-[#222222] hover:bg-[#222222]/10 transition-colors cursor-pointer"
+            className="p-1.5 text-[#9aa6bc] hover:text-[#f0eee9] hover:bg-[#bacce8]/10 transition-colors cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
@@ -270,7 +270,7 @@ export function DictionaryModal({
             <div className="flex flex-col gap-1.5">
               <label
                 htmlFor="dictionary-name-input"
-                className="text-xs font-medium text-[#222222]/75"
+                className="text-xs font-medium text-[#9aa6bc]"
               >
                 Dictionary Name
               </label>
@@ -280,14 +280,14 @@ export function DictionaryModal({
                 value={dictionaryName}
                 onChange={(e) => onDictionaryNameChange(e.target.value)}
                 placeholder="Rune Dictionary"
-                className="w-full px-3 py-2 text-sm font-mono bg-[#e0ded7] border border-[#222222]/25 text-[#222222] placeholder:text-[#222222]/40 focus:outline-none focus:border-[#222222]"
+                className="w-full px-3 py-2 text-sm font-mono bg-[#101728] border border-[#bacce8]/20 text-[#f0eee9] placeholder:text-[#657087] focus:outline-none focus:border-[#7da8e6]"
               />
             </div>
 
             {isRunes && (
               <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
                 <div
-                  className="inline-flex p-0.5 bg-[#bfbdb5] border border-[#222222]/15"
+                  className="inline-flex p-0.5 bg-[#0f1626] border border-[#bacce8]/16"
                   role="tablist"
                   aria-label="Export character scope"
                 >
@@ -298,8 +298,8 @@ export function DictionaryModal({
                     onClick={() => setScope('view')}
                     className={`px-3 py-1 text-xs font-medium whitespace-nowrap cursor-pointer transition-colors ${
                       scope === 'view'
-                        ? 'bg-[#222222] text-[#e8e6df]'
-                        : 'text-[#222222]/75 hover:text-[#222222]'
+                        ? 'bg-[#1c2842] text-[#f0eee9]'
+                        : 'text-[#9aa6bc] hover:text-[#f0eee9]'
                     }`}
                   >
                     Current Set ({activeChars.length})
@@ -311,21 +311,21 @@ export function DictionaryModal({
                     onClick={() => setScope('assigned')}
                     className={`px-3 py-1 text-xs font-medium whitespace-nowrap cursor-pointer transition-colors ${
                       scope === 'assigned'
-                        ? 'bg-[#222222] text-[#e8e6df]'
-                        : 'text-[#222222]/75 hover:text-[#222222]'
+                        ? 'bg-[#1c2842] text-[#f0eee9]'
+                        : 'text-[#9aa6bc] hover:text-[#f0eee9]'
                     }`}
                   >
                     Assigned Only
                   </button>
                 </div>
 
-                <span className="text-xs font-mono tabular-nums text-[#222222]/65">
+                <span className="text-xs font-mono tabular-nums text-[#9aa6bc]">
                   {exportChars.length} entries · {assignedCount} assigned
                 </span>
               </div>
             )}
 
-            <div className="flex flex-wrap items-center gap-x-5 gap-y-2 pt-1 text-xs text-[#222222]/80">
+            <div className="flex flex-wrap items-center gap-x-5 gap-y-2 pt-1 text-xs text-[#c7d1e3]">
               {isRunes && (
                 <>
                   <label className="inline-flex items-center gap-2 cursor-pointer select-none">
@@ -333,7 +333,7 @@ export function DictionaryModal({
                       type="checkbox"
                       checked={mapLowercase}
                       onChange={(e) => setMapLowercase(e.target.checked)}
-                      className="accent-[#222222] w-3.5 h-3.5 cursor-pointer"
+                      className="accent-[#7da8e6] w-3.5 h-3.5 cursor-pointer"
                     />
                     <span>Map a–z to A–Z in font</span>
                   </label>
@@ -343,7 +343,7 @@ export function DictionaryModal({
                       type="checkbox"
                       checked={includeLabels}
                       onChange={(e) => setIncludeLabels(e.target.checked)}
-                      className="accent-[#222222] w-3.5 h-3.5 cursor-pointer"
+                      className="accent-[#7da8e6] w-3.5 h-3.5 cursor-pointer"
                     />
                     <span>Labels (SVG/PNG)</span>
                   </label>
@@ -355,7 +355,7 @@ export function DictionaryModal({
                   type="checkbox"
                   checked={transparentBg}
                   onChange={(e) => setTransparentBg(e.target.checked)}
-                  className="accent-[#222222] w-3.5 h-3.5 cursor-pointer"
+                  className="accent-[#7da8e6] w-3.5 h-3.5 cursor-pointer"
                 />
                 <span>Transparent bg</span>
               </label>
@@ -363,17 +363,17 @@ export function DictionaryModal({
           </div>
 
           {/* Export Formats */}
-          <div className="border-t border-[#222222]/15 pt-4 flex flex-col divide-y divide-[#222222]/12">
+          <div className="border-t border-[#bacce8]/14 pt-4 flex flex-col divide-y divide-[#bacce8]/10">
             {/* OpenType Font (.otf) */}
             <div className="py-3 first:pt-0 flex flex-wrap items-center justify-between gap-3">
               <div className="min-w-0">
-                <div className="text-sm font-semibold text-[#222222]">
+                <div className="text-sm font-semibold text-[#f0eee9]">
                   Installable Font (OTF)
                 </div>
-                <p className="text-xs text-[#222222]/65">
+                <p className="text-xs text-[#9aa6bc]">
                   Install on Windows/macOS or drop into{' '}
-                  <span className="font-mono">public/fonts/</span> for Vite &amp;
-                  React.
+                  <span className="font-mono text-[#bfd8fb]">public/fonts/</span>{' '}
+                  for Vite &amp; React.
                 </p>
               </div>
               <div className="flex items-center gap-2 shrink-0">
@@ -381,11 +381,11 @@ export function DictionaryModal({
                   type="button"
                   onClick={handleCopyFontCss}
                   disabled={isRunes && assignedCount === 0}
-                  className="px-3 py-2 text-xs font-medium bg-[#e0ded7] border border-[#222222]/25 text-[#222222] hover:bg-[#e8e6df] disabled:opacity-40 transition-colors cursor-pointer whitespace-nowrap inline-flex items-center gap-1.5"
+                  className="px-3 py-2 text-xs font-medium bg-[#121a2c] border border-[#bacce8]/22 text-[#f0eee9] hover:border-[#bacce8]/45 disabled:opacity-40 transition-colors cursor-pointer whitespace-nowrap inline-flex items-center gap-1.5"
                 >
                   {copied === 'css' ? (
                     <>
-                      <Check className="w-3.5 h-3.5" />
+                      <Check className="w-3.5 h-3.5 text-[#7da8e6]" />
                       Copied CSS
                     </>
                   ) : (
@@ -399,7 +399,7 @@ export function DictionaryModal({
                   type="button"
                   onClick={handleDownloadOtf}
                   disabled={isRunes && assignedCount === 0}
-                  className="px-3.5 py-2 text-xs font-medium bg-[#222222] text-[#e8e6df] hover:bg-[#333333] disabled:opacity-40 transition-colors cursor-pointer whitespace-nowrap inline-flex items-center gap-1.5"
+                  className="px-3.5 py-2 text-xs font-semibold bg-[#7da8e6] text-[#05080f] hover:bg-[#97bdf0] disabled:opacity-40 transition-colors cursor-pointer whitespace-nowrap inline-flex items-center gap-1.5"
                 >
                   <Download className="w-3.5 h-3.5" />
                   Download .otf
@@ -412,10 +412,10 @@ export function DictionaryModal({
                 {/* JSON Dictionary */}
                 <div className="py-3 flex flex-wrap items-center justify-between gap-3">
                   <div className="min-w-0">
-                    <div className="text-sm font-semibold text-[#222222]">
+                    <div className="text-sm font-semibold text-[#f0eee9]">
                       JSON Dictionary
                     </div>
-                    <p className="text-xs text-[#222222]/65">
+                    <p className="text-xs text-[#9aa6bc]">
                       Character map, 5×7 glyph grids, locks, and stroke style.
                       Reloadable anytime.
                     </p>
@@ -425,11 +425,11 @@ export function DictionaryModal({
                       type="button"
                       onClick={handleCopyJson}
                       disabled={exportChars.length === 0}
-                      className="px-3 py-2 text-xs font-medium bg-[#e0ded7] border border-[#222222]/25 text-[#222222] hover:bg-[#e8e6df] disabled:opacity-40 transition-colors cursor-pointer whitespace-nowrap inline-flex items-center gap-1.5"
+                      className="px-3 py-2 text-xs font-medium bg-[#121a2c] border border-[#bacce8]/22 text-[#f0eee9] hover:border-[#bacce8]/45 disabled:opacity-40 transition-colors cursor-pointer whitespace-nowrap inline-flex items-center gap-1.5"
                     >
                       {copied === 'json' ? (
                         <>
-                          <Check className="w-3.5 h-3.5" />
+                          <Check className="w-3.5 h-3.5 text-[#7da8e6]" />
                           Copied
                         </>
                       ) : (
@@ -443,7 +443,7 @@ export function DictionaryModal({
                       type="button"
                       onClick={handleDownloadJson}
                       disabled={exportChars.length === 0}
-                      className="px-3.5 py-2 text-xs font-medium bg-[#e0ded7] border border-[#222222]/25 text-[#222222] hover:bg-[#e8e6df] disabled:opacity-40 transition-colors cursor-pointer whitespace-nowrap inline-flex items-center gap-1.5"
+                      className="px-3.5 py-2 text-xs font-medium bg-[#121a2c] border border-[#bacce8]/22 text-[#f0eee9] hover:border-[#bacce8]/45 disabled:opacity-40 transition-colors cursor-pointer whitespace-nowrap inline-flex items-center gap-1.5"
                     >
                       <Download className="w-3.5 h-3.5" />
                       Download .json
@@ -454,10 +454,10 @@ export function DictionaryModal({
                 {/* SVG Vector Sheet */}
                 <div className="py-3 flex flex-wrap items-center justify-between gap-3">
                   <div className="min-w-0">
-                    <div className="text-sm font-semibold text-[#222222]">
+                    <div className="text-sm font-semibold text-[#f0eee9]">
                       Vector Sheet (SVG)
                     </div>
-                    <p className="text-xs text-[#222222]/65">
+                    <p className="text-xs text-[#9aa6bc]">
                       Scalable vector paths grouped by character for Figma,
                       Inkscape, or Illustrator.
                     </p>
@@ -466,7 +466,7 @@ export function DictionaryModal({
                     type="button"
                     onClick={handleDownloadSvg}
                     disabled={exportChars.length === 0}
-                    className="px-3.5 py-2 text-xs font-medium bg-[#e0ded7] border border-[#222222]/25 text-[#222222] hover:bg-[#e8e6df] disabled:opacity-40 transition-colors cursor-pointer whitespace-nowrap shrink-0 inline-flex items-center gap-1.5"
+                    className="px-3.5 py-2 text-xs font-medium bg-[#121a2c] border border-[#bacce8]/22 text-[#f0eee9] hover:border-[#bacce8]/45 disabled:opacity-40 transition-colors cursor-pointer whitespace-nowrap shrink-0 inline-flex items-center gap-1.5"
                   >
                     <Download className="w-3.5 h-3.5" />
                     Download .svg
@@ -478,10 +478,10 @@ export function DictionaryModal({
             {/* PNG Reference Sheet */}
             <div className="py-3 last:pb-0 flex flex-wrap items-center justify-between gap-3">
               <div className="min-w-0">
-                <div className="text-sm font-semibold text-[#222222]">
+                <div className="text-sm font-semibold text-[#f0eee9]">
                   Reference Sheet (PNG)
                 </div>
-                <p className="text-xs text-[#222222]/65">
+                <p className="text-xs text-[#9aa6bc]">
                   High-resolution chart of your alphabet ready for sharing or
                   printing.
                 </p>
@@ -490,7 +490,7 @@ export function DictionaryModal({
                 type="button"
                 onClick={handleDownloadPng}
                 disabled={isRunes && exportChars.length === 0}
-                className="px-3.5 py-2 text-xs font-medium bg-[#e0ded7] border border-[#222222]/25 text-[#222222] hover:bg-[#e8e6df] disabled:opacity-40 transition-colors cursor-pointer whitespace-nowrap shrink-0 inline-flex items-center gap-1.5"
+                className="px-3.5 py-2 text-xs font-medium bg-[#121a2c] border border-[#bacce8]/22 text-[#f0eee9] hover:border-[#bacce8]/45 disabled:opacity-40 transition-colors cursor-pointer whitespace-nowrap shrink-0 inline-flex items-center gap-1.5"
               >
                 <Download className="w-3.5 h-3.5" />
                 Download .png
@@ -499,13 +499,13 @@ export function DictionaryModal({
           </div>
 
           {/* Import Dictionary */}
-          <div className="border-t border-[#222222]/20 pt-4 flex flex-col gap-3">
+          <div className="border-t border-[#bacce8]/14 pt-4 flex flex-col gap-3">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
-                <div className="text-sm font-semibold text-[#222222]">
+                <div className="text-sm font-semibold text-[#f0eee9]">
                   Import Dictionary
                 </div>
-                <p className="text-xs text-[#222222]/65">
+                <p className="text-xs text-[#9aa6bc]">
                   Load a previously exported JSON dictionary to restore glyphs
                   and style.
                 </p>
@@ -522,14 +522,14 @@ export function DictionaryModal({
                 <button
                   type="button"
                   onClick={() => setShowPaste((v) => !v)}
-                  className="px-3 py-2 text-xs font-medium bg-transparent border border-[#222222]/25 text-[#222222] hover:bg-[#222222]/10 transition-colors cursor-pointer whitespace-nowrap"
+                  className="px-3 py-2 text-xs font-medium bg-transparent border border-[#bacce8]/20 text-[#c9d3e6] hover:text-[#f0eee9] hover:border-[#bacce8]/40 transition-colors cursor-pointer whitespace-nowrap"
                 >
                   {showPaste ? 'Hide Paste' : 'Paste JSON'}
                 </button>
                 <button
                   type="button"
                   onClick={() => fileInputRef.current?.click()}
-                  className="px-3.5 py-2 text-xs font-medium bg-[#e0ded7] border border-[#222222]/25 text-[#222222] hover:bg-[#e8e6df] transition-colors cursor-pointer whitespace-nowrap inline-flex items-center gap-1.5"
+                  className="px-3.5 py-2 text-xs font-medium bg-[#121a2c] border border-[#bacce8]/22 text-[#f0eee9] hover:border-[#bacce8]/45 transition-colors cursor-pointer whitespace-nowrap inline-flex items-center gap-1.5"
                 >
                   <Upload className="w-3.5 h-3.5" />
                   Load .json
@@ -543,15 +543,15 @@ export function DictionaryModal({
                   rows={4}
                   value={pasteText}
                   onChange={(e) => setPasteText(e.target.value)}
-                  placeholder='Paste dictionary JSON here...'
-                  className="w-full p-2.5 text-xs font-mono bg-[#e0ded7] border border-[#222222]/25 text-[#222222] placeholder:text-[#222222]/40 focus:outline-none focus:border-[#222222]"
+                  placeholder="Paste dictionary JSON here..."
+                  className="w-full p-2.5 text-xs font-mono bg-[#101728] border border-[#bacce8]/20 text-[#f0eee9] placeholder:text-[#657087] focus:outline-none focus:border-[#7da8e6]"
                 />
                 <div className="flex justify-end">
                   <button
                     type="button"
                     disabled={!pasteText.trim()}
                     onClick={() => runImport(pasteText)}
-                    className="px-3.5 py-1.5 text-xs font-medium bg-[#222222] text-[#e8e6df] hover:bg-[#333333] disabled:opacity-40 transition-colors cursor-pointer whitespace-nowrap"
+                    className="px-3.5 py-1.5 text-xs font-semibold bg-[#7da8e6] text-[#05080f] hover:bg-[#97bdf0] disabled:opacity-40 transition-colors cursor-pointer whitespace-nowrap"
                   >
                     Import Pasted JSON
                   </button>
@@ -564,8 +564,8 @@ export function DictionaryModal({
                 role="status"
                 className={`text-xs font-mono ${
                   importStatus.kind === 'error'
-                    ? 'text-[#7c3a2d]'
-                    : 'text-[#222222]'
+                    ? 'text-[#d46a6a]'
+                    : 'text-[#bfd8fb]'
                 }`}
               >
                 {importStatus.message}
