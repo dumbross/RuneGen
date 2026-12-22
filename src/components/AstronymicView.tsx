@@ -1,27 +1,42 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Activity,
   ArrowLeft,
   BookOpen,
   ChevronDown,
   ChevronUp,
+  Clock,
   Compass,
   Download,
   Eye,
   EyeOff,
+  Flag,
+  Link2,
+  LogIn,
+  LogOut,
+  Move,
   Pencil,
+  Plus,
   RotateCcw,
   Search,
   Shuffle,
   SlidersHorizontal,
   Sparkles,
   Trash2,
+  Unlink,
+  Upload,
+  User,
   X,
 } from 'lucide-react';
+import { onAuthStateChanged } from 'firebase/auth';
 import {
+  ASTRONYMIC_CONSONANTS,
+  ASTRONYMIC_VOWELS,
   ConstellationLayoutMode,
   exportAstronymicHandoutPng,
   exportAstronymicHandoutSvg,
 } from '../astronymic';
+import { auth, logOut, signInWithGoogle } from '../lib/firebase';
 import { RuneStyle } from '../runeStyle';
 import {
   CameraFlightTarget,
@@ -29,26 +44,66 @@ import {
   ComposePhase,
   UniverseCanvas,
   UniverseMode,
+  UniversePhysicsBridge,
 } from '../universe/UniverseCanvas';
+import {
+  DEFAULT_CELESTIAL_ENTITIES,
+  type CelestialEntity,
+} from '../universe/celestialPhysics';
 import {
   buildMessageGeometry3D,
   splitAstronymicWords,
+  tokenizeAstronymicText,
 } from '../universe/astronymicGeometry3d';
 import {
   ClusterId,
   DEFAULT_VISUAL_SETTINGS,
+  GlyphOverride,
   STAR_ACCENT_PALETTE,
   StarAccent,
   UNIVERSE_CLUSTERS,
+  UniverseLink,
   UniverseMessage,
   UniverseVisualSettings,
   computeNextCelestialPosition,
+  getUnmigratedLocalCreations,
+  loadUniverseLinks,
   loadUniverseMessages,
   loadVisualSettings,
+  markLocalCreationsMigrated,
+  replaceLetterAtCharIndex,
+  saveUniverseLinks,
   saveUniverseMessages,
   saveVisualSettings,
 } from '../universe/messages';
+import {
+  EnergyReading,
+  analyzeTextEnergyDeterministic,
+  getEnergyVisualProfile,
+  getSentimentDisplayLabel,
+  normalizeEnergyReading,
+} from '../universe/sentimentEnergy';
 import { AstronymicAlphabetDrawer } from '../universe/AstronymicAlphabetDrawer';
+import {
+  CompositionHistoryEvent,
+  VisitorIdentity,
+  claimAnonymousWork,
+  clearInMemoryVisitorToken,
+  connectUniverseSocket,
+  fetchCompositionHistory,
+  fetchSharedUniverse,
+  getInMemoryVisitorToken,
+  importLocalCompositions,
+  initVisitorSession,
+  patchSharedComposition,
+  publishSharedComposition,
+  refineCompositionEnergy,
+  removeSharedComposition,
+  reportCompositionAbuse,
+  setSharedLock,
+  toggleSharedLink,
+  updateAttributionAlias,
+} from '../universe/sharedClient';
 
 interface AstronymicViewProps {
   runeStyle: RuneStyle;
@@ -65,6 +120,7 @@ const LAYOUT_MODES: { id: ConstellationLayoutMode; label: string }[] = [
 ];
 
 const ACCENT_OPTIONS: StarAccent[] = ['celestial', 'ice', 'violet', 'amber'];
+const ALL_LETTERS = [...ASTRONYMIC_VOWELS, ...ASTRONYMIC_CONSONANTS].sort();
 
 function formatDate(ts: number): string {
   try {
@@ -78,12 +134,28 @@ function formatDate(ts: number): string {
   }
 }
 
+function toMessageEnergyFields(reading: EnergyReading) {
+  return {
+    energy: reading.energy,
+    energyConfidence: reading.confidence,
+    valenceMix: reading.valenceMix,
+    sentimentClass: reading.sentimentClass,
+    energyRationale: reading.rationale,
+    energySignals: reading.signals,
+    energySource: reading.source,
+  };
+}
+
 export function AstronymicView({
   runeStyle,
   refreshSignal,
 }: AstronymicViewProps) {
   const [messages, setMessages] = useState<UniverseMessage[]>(() =>
     loadUniverseMessages()
+  );
+  const [links, setLinks] = useState<UniverseLink[]>(() => loadUniverseLinks());
+  const [celestialEntities, setCelestialEntities] = useState<CelestialEntity[]>(
+    () => DEFAULT_CELESTIAL_ENTITIES
   );
   const [visualSettings, setVisualSettings] = useState<UniverseVisualSettings>(
     () => loadVisualSettings()
@@ -94,9 +166,18 @@ export function AstronymicView({
   const [selectedMessageId, setSelectedMessageId] = useState<string | null>(
     null
   );
+  const [selectedEntityId, setSelectedEntityId] = useState<string | null>(null);
+  const [selectedLiveDistortion, setSelectedLiveDistortion] = useState(0);
+  const [selectedGlyphIndex, setSelectedGlyphIndex] = useState<number | null>(
+    null
+  );
   const [activeCluster, setActiveCluster] = useState<ClusterId | null>(null);
   const [revealedIds, setRevealedIds] = useState<Set<string>>(() => new Set());
   const [showReadingOrder, setShowReadingOrder] = useState(false);
+
+  // Spatial manipulation & celestial bridge states
+  const [isMovingSelected, setIsMovingSelected] = useState(false);
+  const [isLinkingMode, setIsLinkingMode] = useState(false);
 
   // Composition state
   const [editingMessageId, setEditingMessageId] = useState<string | null>(null);
@@ -110,10 +191,41 @@ export function AstronymicView({
   // Contextual overlays & dock state
   const [showSearch, setShowSearch] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
-  const [searchFilter, setSearchFilter] = useState<'all' | 'mine'>('all');
+  const [searchFilter, setSearchFilter] = useState<'all' | 'mine' | 'glyphs'>(
+    'all'
+  );
   const [showAlphabet, setShowAlphabet] = useState(false);
   const [showAppearance, setShowAppearance] = useState(false);
   const [dockCollapsed, setDockCollapsed] = useState(false);
+
+  // Shared universe identity, real-time sync, and subtle drawers
+  const [isSharedSynced, setIsSharedSynced] = useState(false);
+  const [visitor, setVisitor] = useState<VisitorIdentity | null>(null);
+  const [onlineCount, setOnlineCount] = useState(1);
+  const [showIdentity, setShowIdentity] = useState(false);
+  const [aliasInput, setAliasInput] = useState('');
+  const [isSavingAlias, setIsSavingAlias] = useState(false);
+  const [isAuthBusy, setIsAuthBusy] = useState(false);
+  const [unmigratedLocal, setUnmigratedLocal] = useState<UniverseMessage[]>(() =>
+    getUnmigratedLocalCreations()
+  );
+  const [isMigratingLocal, setIsMigratingLocal] = useState(false);
+
+  // Level 2 Energy Reading, History & Report contextual panels
+  const [showEnergyPanel, setShowEnergyPanel] = useState(false);
+  const [isRefiningEnergy, setIsRefiningEnergy] = useState(false);
+  const [showHistory, setShowHistory] = useState(false);
+  const [historyEvents, setHistoryEvents] = useState<CompositionHistoryEvent[]>(
+    []
+  );
+  const [isLoadingHistory, setIsLoadingHistory] = useState(false);
+  const [showReportForm, setShowReportForm] = useState(false);
+  const [reportReason, setReportReason] = useState('');
+  const [isSubmittingReport, setIsSubmittingReport] = useState(false);
+
+  // Quiet inline error/event notice (shown only when needed)
+  const [notice, setNotice] = useState<string | null>(null);
+  const noticeTimerRef = useRef<number | null>(null);
 
   const [flightTarget, setFlightTarget] = useState<CameraFlightTarget | null>(
     null
@@ -124,11 +236,264 @@ export function AstronymicView({
     dist: '48.4 ly',
   });
 
-  const composeInputRef = useRef<HTMLInputElement | null>(null);
+  const composeInputRef = useRef<HTMLTextAreaElement | null>(null);
+  const physicsBridgeRef = useRef<UniversePhysicsBridge | null>(null);
+  const visitorRef = useRef<VisitorIdentity | null>(null);
+  const selectedMessageIdRef = useRef<string | null>(null);
+  const draggingMessageIdRef = useRef<string | null>(null);
+  const dragGraceTimerRef = useRef<number | null>(null);
+  const positionPatchTimersRef = useRef<Record<string, number>>({});
+  const pendingPositionsRef = useRef<Record<string, [number, number, number]>>(
+    {}
+  );
+  const glyphPatchTimersRef = useRef<Record<string, number>>({});
+  const isSharedSyncedRef = useRef(false);
 
   useEffect(() => {
-    saveUniverseMessages(messages);
-  }, [messages]);
+    visitorRef.current = visitor;
+  }, [visitor]);
+
+  useEffect(() => {
+    selectedMessageIdRef.current = selectedMessageId;
+  }, [selectedMessageId]);
+
+  useEffect(() => {
+    isSharedSyncedRef.current = isSharedSynced;
+  }, [isSharedSynced]);
+
+  const showNotice = useCallback((text: string) => {
+    setNotice(text);
+    if (noticeTimerRef.current !== null) {
+      window.clearTimeout(noticeTimerRef.current);
+    }
+    noticeTimerRef.current = window.setTimeout(() => {
+      setNotice(null);
+      noticeTimerRef.current = null;
+    }, 4500);
+  }, []);
+
+  const applySharedSnapshot = useCallback(
+    (
+      comps: UniverseMessage[],
+      nextLinks: UniverseLink[],
+      count: number,
+      nextEntities?: CelestialEntity[]
+    ) => {
+      setMessages((prev) => {
+        const discoveredSet = new Set(
+          prev.filter((m) => m.discovered).map((m) => m.id)
+        );
+        return comps.map((c) => ({
+          ...c,
+          discovered: c.discovered || discoveredSet.has(c.id),
+        }));
+      });
+      setLinks(nextLinks);
+      if (nextEntities && nextEntities.length > 0) {
+        setCelestialEntities(nextEntities);
+      }
+      setOnlineCount(Math.max(1, count));
+      setIsSharedSynced(true);
+    },
+    []
+  );
+
+  const ensureVisitor = useCallback(async (): Promise<VisitorIdentity | null> => {
+    if (visitorRef.current) return visitorRef.current;
+    const res = await initVisitorSession();
+    if (res.ok && res.data?.visitor) {
+      setVisitor(res.data.visitor);
+      setAliasInput(res.data.visitor.displayAlias ?? '');
+      return res.data.visitor;
+    }
+    return null;
+  }, []);
+
+  // Load live shared universe, initialize visitor session, watch optional Google Sign-In, and connect WebSocket
+  useEffect(() => {
+    let active = true;
+
+    const loadInitial = async () => {
+      const [universeRes, sessionRes] = await Promise.all([
+        fetchSharedUniverse(),
+        initVisitorSession(),
+      ]);
+      if (!active) return;
+
+      if (universeRes.ok && universeRes.data) {
+        applySharedSnapshot(
+          universeRes.data.compositions,
+          universeRes.data.links,
+          universeRes.data.onlineCount,
+          universeRes.data.celestialEntities
+        );
+      }
+      if (sessionRes.ok && sessionRes.data?.visitor) {
+        setVisitor(sessionRes.data.visitor);
+        setAliasInput(sessionRes.data.visitor.displayAlias ?? '');
+      }
+    };
+
+    void loadInitial();
+
+    let prevFirebaseUid: string | null = auth.currentUser?.uid ?? null;
+    const unsubAuth = onAuthStateChanged(auth, async (user) => {
+      if (!active) return;
+      const nextUid = user?.uid ?? null;
+      if (nextUid === prevFirebaseUid) return;
+
+      const prevAnonToken = getInMemoryVisitorToken();
+      prevFirebaseUid = nextUid;
+
+      if (!nextUid) {
+        clearInMemoryVisitorToken();
+      }
+
+      const sessionRes = await initVisitorSession();
+      if (!active) return;
+      if (sessionRes.ok && sessionRes.data?.visitor) {
+        setVisitor(sessionRes.data.visitor);
+        setAliasInput(sessionRes.data.visitor.displayAlias ?? '');
+
+        if (nextUid && prevAnonToken) {
+          const claimRes = await claimAnonymousWork(prevAnonToken);
+          if (active && claimRes.ok && (claimRes.data?.claimedCount ?? 0) > 0) {
+            showNotice(
+              `Linked ${claimRes.data!.claimedCount} earlier ${
+                claimRes.data!.claimedCount === 1 ? 'creation' : 'creations'
+              } to your account.`
+            );
+            const refreshed = await fetchSharedUniverse();
+            if (active && refreshed.ok && refreshed.data) {
+              applySharedSnapshot(
+                refreshed.data.compositions,
+                refreshed.data.links,
+                refreshed.data.onlineCount,
+                refreshed.data.celestialEntities
+              );
+            }
+          }
+        }
+      }
+    });
+
+    const closeSocket = connectUniverseSocket({
+      onPresenceCount: (count) => {
+        if (active) setOnlineCount(Math.max(1, count));
+      },
+      onCompositionCreated: (comp) => {
+        if (!active) return;
+        setMessages((prev) => {
+          const idx = prev.findIndex((m) => m.id === comp.id);
+          if (idx >= 0) {
+            return prev.map((m) =>
+              m.id === comp.id ? { ...comp, discovered: m.discovered } : m
+            );
+          }
+          return [comp, ...prev];
+        });
+      },
+      onCompositionUpdated: (comp) => {
+        if (!active) return;
+        setMessages((prev) =>
+          prev.map((m) => {
+            if (m.id !== comp.id) return m;
+            if (draggingMessageIdRef.current === comp.id) {
+              return {
+                ...comp,
+                position: m.position,
+                discovered: m.discovered,
+              };
+            }
+            return { ...comp, discovered: m.discovered };
+          })
+        );
+      },
+      onCompositionArchived: (id) => {
+        if (!active) return;
+        setMessages((prev) => prev.filter((m) => m.id !== id));
+        setLinks((prev) =>
+          prev.filter((l) => l.sourceId !== id && l.targetId !== id)
+        );
+        if (selectedMessageIdRef.current === id) {
+          setMode('explore');
+          setSelectedMessageId(null);
+          setSelectedGlyphIndex(null);
+          setIsMovingSelected(false);
+          setIsLinkingMode(false);
+          showNotice('This constellation was removed by its creator.');
+        }
+      },
+      onLinkCreated: (link) => {
+        if (!active) return;
+        setLinks((prev) =>
+          prev.some((l) => l.id === link.id) ? prev : [...prev, link]
+        );
+      },
+      onLinkDeleted: (linkId) => {
+        if (!active) return;
+        setLinks((prev) => prev.filter((l) => l.id !== linkId));
+      },
+      onPhysicsTick: (tick) => {
+        if (!active) return;
+        physicsBridgeRef.current?.applyPhysicsTick(tick);
+        const selId = selectedMessageIdRef.current;
+        if (selId) {
+          const delta = tick.compositions.find((c) => c.id === selId);
+          if (delta) {
+            const nextPct = Math.round(delta.distortion * 100) / 100;
+            setSelectedLiveDistortion((prev) =>
+              Math.abs(prev - nextPct) >= 0.01 ? nextPct : prev
+            );
+          }
+        }
+      },
+      onReconnect: () => {
+        if (!active) return;
+        void fetchSharedUniverse().then((res) => {
+          if (active && res.ok && res.data) {
+            applySharedSnapshot(
+              res.data.compositions,
+              res.data.links,
+              res.data.onlineCount,
+              res.data.celestialEntities
+            );
+          }
+        });
+      },
+    });
+
+    return () => {
+      active = false;
+      unsubAuth();
+      closeSocket();
+      if (noticeTimerRef.current !== null) {
+        window.clearTimeout(noticeTimerRef.current);
+      }
+      if (dragGraceTimerRef.current !== null) {
+        window.clearTimeout(dragGraceTimerRef.current);
+      }
+      Object.values(positionPatchTimersRef.current).forEach((t) =>
+        window.clearTimeout(t)
+      );
+      Object.values(glyphPatchTimersRef.current).forEach((t) =>
+        window.clearTimeout(t)
+      );
+    };
+  }, [applySharedSnapshot, showNotice]);
+
+  // Only persist local fallback storage when disconnected from shared universe
+  useEffect(() => {
+    if (!isSharedSynced) {
+      saveUniverseMessages(messages);
+    }
+  }, [messages, isSharedSynced]);
+
+  useEffect(() => {
+    if (!isSharedSynced) {
+      saveUniverseLinks(links);
+    }
+  }, [links, isSharedSynced]);
 
   useEffect(() => {
     saveVisualSettings(visualSettings);
@@ -146,19 +511,88 @@ export function AstronymicView({
     [messages, selectedMessageId]
   );
 
+  const selectedEntity = useMemo(
+    () => celestialEntities.find((e) => e.id === selectedEntityId) ?? null,
+    [celestialEntities, selectedEntityId]
+  );
+
+  useEffect(() => {
+    if (!selectedMessageId) {
+      setSelectedLiveDistortion(0);
+      return;
+    }
+    const live =
+      physicsBridgeRef.current?.getLiveCompositionDistortion(
+        selectedMessageId
+      ) ??
+      messages.find((m) => m.id === selectedMessageId)?.distortion ??
+      0;
+    setSelectedLiveDistortion(Math.round(live * 100) / 100);
+  }, [selectedMessageId, messages]);
+
+  const selectedGeometry = useMemo(() => {
+    if (!selectedMessage) return null;
+    return buildMessageGeometry3D(
+      selectedMessage.text,
+      selectedMessage.layoutMode,
+      selectedMessage.seedOffset,
+      visualSettings.spacing,
+      selectedMessage.glyphOverrides
+    );
+  }, [selectedMessage, visualSettings.spacing]);
+
+  const selectedGlyph = useMemo(() => {
+    if (!selectedGeometry || selectedGlyphIndex === null) return null;
+    return (
+      selectedGeometry.glyphs.find((g) => g.charIndex === selectedGlyphIndex) ??
+      null
+    );
+  }, [selectedGeometry, selectedGlyphIndex]);
+
+  const selectedLinks = useMemo(() => {
+    if (!selectedMessageId) return [];
+    return links.filter(
+      (l) => l.sourceId === selectedMessageId || l.targetId === selectedMessageId
+    );
+  }, [links, selectedMessageId]);
+
   // Re-arrange active constellation on right-click "New Layout"
   useEffect(() => {
     if (refreshSignal === 0) return;
     if (mode === 'compose') {
       setComposeSeedOffset((n) => n + 1);
     } else if (mode === 'inspect' && selectedMessageId) {
+      const target = messages.find((m) => m.id === selectedMessageId);
+      if (!target) return;
+      const nextSeed = target.seedOffset + 1;
       setMessages((prev) =>
         prev.map((m) =>
-          m.id === selectedMessageId ? { ...m, seedOffset: m.seedOffset + 1 } : m
+          m.id === selectedMessageId ? { ...m, seedOffset: nextSeed } : m
         )
       );
+      if (isSharedSyncedRef.current) {
+        void ensureVisitor().then(() =>
+          patchSharedComposition(selectedMessageId, { seedOffset: nextSeed }).then(
+            (res) => {
+              if (!res.ok) {
+                if (res.latest) {
+                  setMessages((prev) =>
+                    prev.map((m) =>
+                      m.id === selectedMessageId
+                        ? { ...res.latest!, discovered: m.discovered }
+                        : m
+                    )
+                  );
+                }
+                if (res.error) showNotice(res.error);
+              }
+            }
+          )
+        );
+      }
     }
-  }, [refreshSignal, mode, selectedMessageId]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [refreshSignal]);
 
   // Focus text input when entering compose typing mode
   useEffect(() => {
@@ -170,54 +604,551 @@ export function AstronymicView({
     }
   }, [mode, composePhase]);
 
+  const flushPendingPositionAndReleaseLock = useCallback(
+    (messageId: string | null) => {
+      if (!messageId || !isSharedSyncedRef.current) return;
+      const timer = positionPatchTimersRef.current[messageId];
+      if (timer !== undefined) {
+        window.clearTimeout(timer);
+        delete positionPatchTimersRef.current[messageId];
+      }
+      const pendingPos = pendingPositionsRef.current[messageId];
+      delete pendingPositionsRef.current[messageId];
+
+      void ensureVisitor().then(async () => {
+        if (pendingPos) {
+          const res = await patchSharedComposition(messageId, {
+            position: pendingPos,
+          });
+          if (!res.ok && res.latest) {
+            setMessages((prev) =>
+              prev.map((m) =>
+                m.id === messageId
+                  ? { ...res.latest!, discovered: m.discovered }
+                  : m
+              )
+            );
+            if (res.error) showNotice(res.error);
+          }
+        }
+        await setSharedLock(messageId, 'release');
+      });
+    },
+    [ensureVisitor, showNotice]
+  );
+
   const handleReturnToUniverse = useCallback(() => {
+    if (isMovingSelected && selectedMessageId) {
+      flushPendingPositionAndReleaseLock(selectedMessageId);
+    }
     setMode('explore');
     setComposePhase('typing');
     setSelectedMessageId(null);
+    setSelectedEntityId(null);
+    setSelectedGlyphIndex(null);
     setEditingMessageId(null);
     setActiveCluster(null);
+    setIsMovingSelected(false);
+    setIsLinkingMode(false);
     setShowReadingOrder(false);
+    setShowEnergyPanel(false);
+    setShowHistory(false);
+    setShowReportForm(false);
     setDockCollapsed(false);
     flyCamera(OVERVIEW_CAMERA, OVERVIEW_TARGET);
-  }, [flyCamera]);
+  }, [
+    flyCamera,
+    isMovingSelected,
+    selectedMessageId,
+    flushPendingPositionAndReleaseLock,
+  ]);
+
+  const frameConstellation = useCallback(
+    (msg: UniverseMessage) => {
+      const geom = buildMessageGeometry3D(
+        msg.text,
+        msg.layoutMode,
+        msg.seedOffset,
+        visualSettings.spacing,
+        msg.glyphOverrides
+      );
+      const dist = Math.max(7.2, geom.radius * 2.25);
+      const [x, y, z] =
+        physicsBridgeRef.current?.getLiveCompositionPosition(msg.id) ??
+        msg.position;
+      flyCamera([x, y + 0.35, z + dist], [x, y, z]);
+    },
+    [visualSettings.spacing, flyCamera]
+  );
+
+  const handleSelectEntity = useCallback(
+    (entityId: string) => {
+      const ent = celestialEntities.find((e) => e.id === entityId);
+      if (!ent) return;
+      if (isMovingSelected && selectedMessageId) {
+        flushPendingPositionAndReleaseLock(selectedMessageId);
+      }
+      setSelectedMessageId(null);
+      setSelectedGlyphIndex(null);
+      setSelectedEntityId(entityId);
+      setIsMovingSelected(false);
+      setIsLinkingMode(false);
+      setShowReadingOrder(false);
+      setShowEnergyPanel(false);
+      setShowHistory(false);
+      setShowReportForm(false);
+      setShowSearch(false);
+      setShowIdentity(false);
+      setMode('inspect');
+      setDockCollapsed(false);
+
+      const [x, y, z] =
+        physicsBridgeRef.current?.getLiveEntityPosition(entityId) ??
+        ent.position;
+      flyCamera([x, y + 2.4, z + 15.5], [x, y, z]);
+    },
+    [
+      celestialEntities,
+      isMovingSelected,
+      selectedMessageId,
+      flushPendingPositionAndReleaseLock,
+      flyCamera,
+    ]
+  );
+
+  const toggleBridgeBetween = useCallback(
+    (idA: string, idB: string) => {
+      if (idA === idB) return;
+
+      if (isSharedSyncedRef.current) {
+        void ensureVisitor().then(async () => {
+          const res = await toggleSharedLink(idA, idB);
+          if (!res.ok) {
+            if (res.error) showNotice(res.error);
+            return;
+          }
+          if (res.data?.action === 'created') {
+            const newLink = res.data.link;
+            setLinks((prev) =>
+              prev.some((l) => l.id === newLink.id) ? prev : [...prev, newLink]
+            );
+          } else if (res.data?.action === 'deleted') {
+            const removedId = res.data.linkId;
+            setLinks((prev) => prev.filter((l) => l.id !== removedId));
+          }
+        });
+        return;
+      }
+
+      setLinks((prev) => {
+        const exists = prev.find(
+          (l) =>
+            (l.sourceId === idA && l.targetId === idB) ||
+            (l.sourceId === idB && l.targetId === idA)
+        );
+        if (exists) {
+          return prev.filter((l) => l.id !== exists.id);
+        }
+        const created: UniverseLink = {
+          id: `link-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          sourceId: idA,
+          targetId: idB,
+          kind: 'bridge',
+          createdAt: Date.now(),
+        };
+        return [...prev, created];
+      });
+    },
+    [ensureVisitor, showNotice]
+  );
 
   const handleSelectMessage = useCallback(
     (id: string) => {
       const targetMsg = messages.find((m) => m.id === id);
       if (!targetMsg) return;
 
+      // If linking mode is active, toggle a celestial bridge instead of switching focus
+      if (isLinkingMode && selectedMessageId && selectedMessageId !== id) {
+        toggleBridgeBetween(selectedMessageId, id);
+        setIsLinkingMode(false);
+        return;
+      }
+
+      if (isMovingSelected && selectedMessageId && selectedMessageId !== id) {
+        flushPendingPositionAndReleaseLock(selectedMessageId);
+      }
+
       setSelectedMessageId(id);
+      setSelectedEntityId(null);
+      setSelectedGlyphIndex(null);
+      setIsMovingSelected(false);
+      setIsLinkingMode(false);
+      setShowEnergyPanel(false);
+      setShowHistory(false);
+      setShowReportForm(false);
       setMode('inspect');
       setShowSearch(false);
+      setShowIdentity(false);
       setDockCollapsed(false);
 
-      // Compute comfortable framing distance based on constellation radius
+      frameConstellation(targetMsg);
+    },
+    [
+      messages,
+      isLinkingMode,
+      isMovingSelected,
+      selectedMessageId,
+      toggleBridgeBetween,
+      flushPendingPositionAndReleaseLock,
+      frameConstellation,
+    ]
+  );
+
+  const handleSelectGlyph = useCallback(
+    (messageId: string, charIndex: number) => {
+      const msg = messages.find((m) => m.id === messageId);
+      if (!msg) return;
+
       const geom = buildMessageGeometry3D(
-        targetMsg.text,
-        targetMsg.layoutMode,
-        targetMsg.seedOffset,
-        visualSettings.spacing
+        msg.text,
+        msg.layoutMode,
+        msg.seedOffset,
+        visualSettings.spacing,
+        msg.glyphOverrides
       );
-      const dist = Math.max(8.5, geom.radius * 2.25);
-      const [x, y, z] = targetMsg.position;
-      flyCamera([x, y + 0.35, z + dist], [x, y, z]);
+      const gl = geom.glyphs.find((g) => g.charIndex === charIndex);
+      if (!gl) return;
+
+      setSelectedMessageId(messageId);
+      setSelectedEntityId(null);
+      setSelectedGlyphIndex(charIndex);
+      setIsMovingSelected(false);
+      setIsLinkingMode(false);
+      setMode('inspect');
+      setDockCollapsed(false);
+
+      const livePos =
+        physicsBridgeRef.current?.getLiveCompositionPosition(messageId) ??
+        msg.position;
+      const gx = livePos[0] + gl.center[0];
+      const gy = livePos[1] + gl.center[1];
+      const gz = livePos[2] + gl.center[2];
+      const dist = Math.max(3.6, gl.radius * 4.4);
+      flyCamera([gx, gy + 0.15, gz + dist], [gx, gy, gz]);
     },
     [messages, visualSettings.spacing, flyCamera]
+  );
+
+  const handleBackToConstellation = useCallback(() => {
+    setSelectedGlyphIndex(null);
+    if (selectedMessage) {
+      frameConstellation(selectedMessage);
+    }
+  }, [selectedMessage, frameConstellation]);
+
+  const handleMoveMessage = useCallback(
+    (messageId: string, nextPos: [number, number, number]) => {
+      setMessages((prev) =>
+        prev.map((m) => (m.id === messageId ? { ...m, position: nextPos } : m))
+      );
+
+      if (!isSharedSyncedRef.current) return;
+
+      draggingMessageIdRef.current = messageId;
+      pendingPositionsRef.current[messageId] = nextPos;
+
+      if (dragGraceTimerRef.current !== null) {
+        window.clearTimeout(dragGraceTimerRef.current);
+      }
+      dragGraceTimerRef.current = window.setTimeout(() => {
+        draggingMessageIdRef.current = null;
+        dragGraceTimerRef.current = null;
+      }, 600);
+
+      if (positionPatchTimersRef.current[messageId] !== undefined) {
+        window.clearTimeout(positionPatchTimersRef.current[messageId]);
+      }
+
+      positionPatchTimersRef.current[messageId] = window.setTimeout(() => {
+        delete positionPatchTimersRef.current[messageId];
+        const posToCommit = pendingPositionsRef.current[messageId];
+        delete pendingPositionsRef.current[messageId];
+        if (!posToCommit) return;
+
+        void ensureVisitor().then(async () => {
+          const res = await patchSharedComposition(messageId, {
+            position: posToCommit,
+          });
+          if (!res.ok) {
+            if (res.latest) {
+              setMessages((prev) =>
+                prev.map((m) =>
+                  m.id === messageId
+                    ? { ...res.latest!, discovered: m.discovered }
+                    : m
+                )
+              );
+            }
+            if (res.error) showNotice(res.error);
+          }
+        });
+      }, 260);
+    },
+    [ensureVisitor, showNotice]
+  );
+
+  const handleToggleMoveMode = async () => {
+    if (!selectedMessage) return;
+    if (isMovingSelected) {
+      flushPendingPositionAndReleaseLock(selectedMessage.id);
+      setIsMovingSelected(false);
+      return;
+    }
+
+    setIsLinkingMode(false);
+    if (isSharedSyncedRef.current) {
+      await ensureVisitor();
+      const lockRes = await setSharedLock(selectedMessage.id, 'acquire');
+      if (!lockRes.ok) {
+        if (lockRes.latest) {
+          setMessages((prev) =>
+            prev.map((m) =>
+              m.id === selectedMessage.id
+                ? { ...lockRes.latest!, discovered: m.discovered }
+                : m
+            )
+          );
+        }
+        showNotice(
+          lockRes.error ??
+            'Another visitor is currently adjusting this constellation.'
+        );
+        return;
+      }
+      if (lockRes.data?.composition) {
+        const updated = lockRes.data.composition;
+        setMessages((prev) =>
+          prev.map((m) =>
+            m.id === updated.id ? { ...updated, discovered: m.discovered } : m
+          )
+        );
+      }
+    }
+    setIsMovingSelected(true);
+  };
+
+  const handleNudgePosition = (dx: number, dy: number, dz: number) => {
+    if (!selectedMessage) return;
+    const base =
+      physicsBridgeRef.current?.getLiveCompositionPosition(
+        selectedMessage.id
+      ) ?? selectedMessage.position;
+    const nextPos: [number, number, number] = [
+      Number((base[0] + dx).toFixed(2)),
+      Number((base[1] + dy).toFixed(2)),
+      Number((base[2] + dz).toFixed(2)),
+    ];
+    handleMoveMessage(selectedMessage.id, nextPos);
+  };
+
+  const handleUpdateGlyphOverride = (
+    charIndex: number,
+    updater: (prev: GlyphOverride) => GlyphOverride | null
+  ) => {
+    if (!selectedMessage) return;
+    const targetId = selectedMessage.id;
+    const currentMap = { ...(selectedMessage.glyphOverrides ?? {}) };
+    const nextVal = updater(currentMap[charIndex] ?? {});
+    if (!nextVal) {
+      delete currentMap[charIndex];
+    } else {
+      currentMap[charIndex] = nextVal;
+    }
+    const nextOverrides =
+      Object.keys(currentMap).length > 0 ? currentMap : undefined;
+
+    setMessages((prev) =>
+      prev.map((m) =>
+        m.id === targetId ? { ...m, glyphOverrides: nextOverrides } : m
+      )
+    );
+
+    if (!isSharedSyncedRef.current) return;
+
+    if (glyphPatchTimersRef.current[targetId] !== undefined) {
+      window.clearTimeout(glyphPatchTimersRef.current[targetId]);
+    }
+    glyphPatchTimersRef.current[targetId] = window.setTimeout(() => {
+      delete glyphPatchTimersRef.current[targetId];
+      void ensureVisitor().then(async () => {
+        const res = await patchSharedComposition(targetId, {
+          glyphOverrides: nextOverrides ?? null,
+        });
+        if (!res.ok) {
+          if (res.latest) {
+            setMessages((prev) =>
+              prev.map((m) =>
+                m.id === targetId
+                  ? { ...res.latest!, discovered: m.discovered }
+                  : m
+              )
+            );
+          }
+          if (res.error) showNotice(res.error);
+        }
+      });
+    }, 300);
+  };
+
+  const handleSwapGlyphLetter = (charIndex: number, nextLetter: string) => {
+    if (!selectedMessage) return;
+    const targetId = selectedMessage.id;
+    const nextText = replaceLetterAtCharIndex(
+      selectedMessage.text,
+      charIndex,
+      nextLetter
+    );
+    const nextEnergy = toMessageEnergyFields(
+      analyzeTextEnergyDeterministic(nextText)
+    );
+    setMessages((prev) =>
+      prev.map((m) =>
+        m.id === targetId ? { ...m, text: nextText, ...nextEnergy } : m
+      )
+    );
+
+    if (isSharedSyncedRef.current) {
+      void ensureVisitor().then(async () => {
+        const res = await patchSharedComposition(targetId, { text: nextText });
+        if (res.ok && res.data?.composition) {
+          const updated = res.data.composition;
+          setMessages((prev) =>
+            prev.map((m) =>
+              m.id === targetId ? { ...updated, discovered: m.discovered } : m
+            )
+          );
+        } else if (!res.ok) {
+          if (res.latest) {
+            setMessages((prev) =>
+              prev.map((m) =>
+                m.id === targetId
+                  ? { ...res.latest!, discovered: m.discovered }
+                  : m
+              )
+            );
+          }
+          if (res.error) showNotice(res.error);
+        }
+      });
+    }
+  };
+
+  const handlePlaceLooseGlyph = useCallback(
+    async (char: string) => {
+      const clean = char.replace(/[^a-zA-Z]/g, '').toUpperCase().slice(0, 1);
+      if (!clean) return;
+      const targetCluster = activeCluster ?? 'personal';
+      const position = computeNextCelestialPosition(targetCluster, messages);
+
+      if (isSharedSyncedRef.current) {
+        await ensureVisitor();
+        const res = await publishSharedComposition({
+          title: `Loose Glyph (${clean})`,
+          text: clean,
+          kind: 'loose_glyph',
+          cluster: targetCluster,
+          layoutMode: 'linear',
+          seedOffset: 0,
+          position,
+          accent: visualSettings.accent,
+          authorNote: 'Standalone Astronymic glyph placed directly into space.',
+        });
+        if (!res.ok || !res.data?.composition) {
+          showNotice(res.error ?? 'Could not place glyph into shared universe.');
+          return;
+        }
+        const created = { ...res.data.composition, discovered: true };
+        setMessages((prev) =>
+          prev.some((m) => m.id === created.id) ? prev : [created, ...prev]
+        );
+        setRevealedIds((prev) => {
+          const next = new Set(prev);
+          next.add(created.id);
+          return next;
+        });
+        setSelectedMessageId(created.id);
+        setSelectedEntityId(null);
+        setSelectedGlyphIndex(0);
+        setIsMovingSelected(false);
+        setIsLinkingMode(false);
+        setMode('inspect');
+        setDockCollapsed(false);
+        const [x, y, z] = created.position;
+        flyCamera([x, y + 0.15, z + 5.2], [x, y, z]);
+        return;
+      }
+
+      const created: UniverseMessage = {
+        id: `glyph-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        title: `Loose Glyph (${clean})`,
+        text: clean,
+        kind: 'loose_glyph',
+        cluster: targetCluster,
+        layoutMode: 'linear',
+        seedOffset: 0,
+        position,
+        createdAt: Date.now(),
+        isUserCreated: true,
+        accent: visualSettings.accent,
+        discovered: true,
+        authorNote: 'Standalone Astronymic glyph placed directly into space.',
+        ...toMessageEnergyFields(analyzeTextEnergyDeterministic(clean)),
+      };
+
+      setMessages((prev) => [created, ...prev]);
+      setRevealedIds((prev) => {
+        const next = new Set(prev);
+        next.add(created.id);
+        return next;
+      });
+      setSelectedMessageId(created.id);
+      setSelectedEntityId(null);
+      setSelectedGlyphIndex(0);
+      setIsMovingSelected(false);
+      setIsLinkingMode(false);
+      setMode('inspect');
+      setDockCollapsed(false);
+
+      const [x, y, z] = created.position;
+      flyCamera([x, y + 0.15, z + 5.2], [x, y, z]);
+    },
+    [
+      activeCluster,
+      messages,
+      visualSettings.accent,
+      flyCamera,
+      ensureVisitor,
+      showNotice,
+    ]
   );
 
   const handleStartCompose = useCallback(() => {
     setEditingMessageId(null);
     setComposeText('');
     setComposeTitle('');
-    setComposeCluster('personal');
+    setComposeCluster(activeCluster ?? 'personal');
     setComposeLayoutMode('branching');
     setComposeSeedOffset(0);
     setComposePhase('typing');
     setSelectedMessageId(null);
+    setSelectedEntityId(null);
+    setSelectedGlyphIndex(null);
+    setIsMovingSelected(false);
+    setIsLinkingMode(false);
     setShowSearch(false);
     setDockCollapsed(false);
     setMode('compose');
-  }, []);
+  }, [activeCluster]);
 
   const handleEditMessage = useCallback((msg: UniverseMessage) => {
     setEditingMessageId(msg.id);
@@ -227,64 +1158,137 @@ export function AstronymicView({
     setComposeLayoutMode(msg.layoutMode);
     setComposeSeedOffset(msg.seedOffset);
     setVisualSettings((prev) => ({ ...prev, accent: msg.accent }));
+    setSelectedEntityId(null);
+    setSelectedGlyphIndex(null);
+    setIsMovingSelected(false);
+    setIsLinkingMode(false);
     setComposePhase('typing');
     setMode('compose');
     setDockCollapsed(false);
   }, []);
 
-  const handleSaveComposition = () => {
+  const handleSaveComposition = async () => {
     const cleanedWords = splitAstronymicWords(composeText);
     if (cleanedWords.length === 0) return;
 
-    const normalizedText = cleanedWords.join(' ');
+    // Preserve visitor spaces, punctuation, and sentence breaks cleanly
+    const preservedText = composeText.trim().replace(/[ \t]+/g, ' ');
+    const letterCount = cleanedWords.join('').length;
+    const nextKind = letterCount === 1 ? 'loose_glyph' : 'constellation';
     const finalTitle =
       composeTitle.trim() ||
-      (cleanedWords[0].charAt(0) + cleanedWords[0].slice(1).toLowerCase());
+      (nextKind === 'loose_glyph'
+        ? `Loose Glyph (${cleanedWords[0]})`
+        : cleanedWords[0].charAt(0) + cleanedWords[0].slice(1).toLowerCase());
 
     if (editingMessageId) {
-      let updatedMsg: UniverseMessage | null = null;
-      setMessages((prev) =>
-        prev.map((m) => {
-          if (m.id !== editingMessageId) return m;
-          updatedMsg = {
-            ...m,
-            title: finalTitle,
-            text: normalizedText,
-            cluster: composeCluster,
-            layoutMode: composeLayoutMode,
-            seedOffset: composeSeedOffset,
-            accent: visualSettings.accent,
-          };
-          return updatedMsg;
-        })
-      );
+      const existingTarget = messages.find((m) => m.id === editingMessageId);
+      if (!existingTarget) {
+        handleReturnToUniverse();
+        return;
+      }
 
+      if (isSharedSyncedRef.current) {
+        await ensureVisitor();
+        const res = await patchSharedComposition(editingMessageId, {
+          title: finalTitle,
+          text: preservedText,
+          kind: nextKind,
+          cluster: composeCluster,
+          layoutMode: composeLayoutMode,
+          seedOffset: composeSeedOffset,
+          accent: visualSettings.accent,
+          expectedVersion: existingTarget.version,
+        });
+        if (!res.ok || !res.data?.composition) {
+          if (res.latest) {
+            setMessages((prev) =>
+              prev.map((m) =>
+                m.id === editingMessageId
+                  ? { ...res.latest!, discovered: m.discovered }
+                  : m
+              )
+            );
+          }
+          showNotice(res.error ?? 'Could not save changes.');
+          return;
+        }
+        const saved = { ...res.data.composition, discovered: true };
+        setMessages((prev) =>
+          prev.map((m) => (m.id === saved.id ? saved : m))
+        );
+        setEditingMessageId(null);
+        setComposePhase('typing');
+        setSelectedMessageId(saved.id);
+        setSelectedGlyphIndex(null);
+        setMode('inspect');
+        frameConstellation(saved);
+        return;
+      }
+
+      const updatedMsg: UniverseMessage = {
+        ...existingTarget,
+        title: finalTitle,
+        text: preservedText,
+        kind: nextKind,
+        cluster: composeCluster,
+        layoutMode: composeLayoutMode,
+        seedOffset: composeSeedOffset,
+        accent: visualSettings.accent,
+        ...toMessageEnergyFields(analyzeTextEnergyDeterministic(preservedText)),
+      };
+      setMessages((prev) =>
+        prev.map((m) => (m.id === updatedMsg.id ? updatedMsg : m))
+      );
       setEditingMessageId(null);
       setComposePhase('typing');
-      if (updatedMsg) {
-        const msgRef = updatedMsg as UniverseMessage;
-        setSelectedMessageId(msgRef.id);
-        setMode('inspect');
-        const geom = buildMessageGeometry3D(
-          msgRef.text,
-          msgRef.layoutMode,
-          msgRef.seedOffset,
-          visualSettings.spacing
-        );
-        const dist = Math.max(8.5, geom.radius * 2.25);
-        const [x, y, z] = msgRef.position;
-        flyCamera([x, y + 0.35, z + dist], [x, y, z]);
-      } else {
-        handleReturnToUniverse();
-      }
+      setSelectedMessageId(updatedMsg.id);
+      setSelectedGlyphIndex(null);
+      setMode('inspect');
+      frameConstellation(updatedMsg);
       return;
     }
 
     const position = computeNextCelestialPosition(composeCluster, messages);
+
+    if (isSharedSyncedRef.current) {
+      await ensureVisitor();
+      const res = await publishSharedComposition({
+        title: finalTitle,
+        text: preservedText,
+        kind: nextKind,
+        cluster: composeCluster,
+        layoutMode: composeLayoutMode,
+        seedOffset: composeSeedOffset,
+        position,
+        accent: visualSettings.accent,
+      });
+      if (!res.ok || !res.data?.composition) {
+        showNotice(res.error ?? 'Could not publish constellation.');
+        return;
+      }
+      const created = { ...res.data.composition, discovered: true };
+      setMessages((prev) =>
+        prev.some((m) => m.id === created.id) ? prev : [created, ...prev]
+      );
+      setRevealedIds((prev) => {
+        const next = new Set(prev);
+        next.add(created.id);
+        return next;
+      });
+      setComposePhase('typing');
+      setSelectedMessageId(created.id);
+      setSelectedGlyphIndex(null);
+      setMode('inspect');
+      frameConstellation(created);
+      return;
+    }
+
     const created: UniverseMessage = {
       id: `msg-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       title: finalTitle,
-      text: normalizedText,
+      text: preservedText,
+      kind: nextKind,
       cluster: composeCluster,
       layoutMode: composeLayoutMode,
       seedOffset: composeSeedOffset,
@@ -293,6 +1297,7 @@ export function AstronymicView({
       isUserCreated: true,
       accent: visualSettings.accent,
       discovered: true,
+      ...toMessageEnergyFields(analyzeTextEnergyDeterministic(preservedText)),
     };
 
     setMessages((prev) => [created, ...prev]);
@@ -303,23 +1308,175 @@ export function AstronymicView({
     });
     setComposePhase('typing');
     setSelectedMessageId(created.id);
+    setSelectedGlyphIndex(null);
     setMode('inspect');
-
-    const geom = buildMessageGeometry3D(
-      created.text,
-      created.layoutMode,
-      created.seedOffset,
-      visualSettings.spacing
-    );
-    const dist = Math.max(9.0, geom.radius * 2.35);
-    const [x, y, z] = created.position;
-    flyCamera([x, y + 0.35, z + dist], [x, y, z]);
+    frameConstellation(created);
   };
 
-  const handleDeleteMessage = (id: string) => {
+  const handleDeleteMessage = async (id: string) => {
+    if (isSharedSyncedRef.current) {
+      await ensureVisitor();
+      const res = await removeSharedComposition(id);
+      if (!res.ok) {
+        showNotice(res.error ?? 'Could not remove constellation.');
+        return;
+      }
+    }
     setMessages((prev) => prev.filter((m) => m.id !== id));
+    setLinks((prev) =>
+      prev.filter((l) => l.sourceId !== id && l.targetId !== id)
+    );
     if (selectedMessageId === id) {
       handleReturnToUniverse();
+    }
+  };
+
+  const handleRearrangeSelected = async () => {
+    if (!selectedMessage) return;
+    const targetId = selectedMessage.id;
+    const nextSeed = selectedMessage.seedOffset + 1;
+    setMessages((prev) =>
+      prev.map((m) => (m.id === targetId ? { ...m, seedOffset: nextSeed } : m))
+    );
+    if (isSharedSyncedRef.current) {
+      await ensureVisitor();
+      const res = await patchSharedComposition(targetId, {
+        seedOffset: nextSeed,
+      });
+      if (!res.ok) {
+        if (res.latest) {
+          setMessages((prev) =>
+            prev.map((m) =>
+              m.id === targetId
+                ? { ...res.latest!, discovered: m.discovered }
+                : m
+            )
+          );
+        }
+        if (res.error) showNotice(res.error);
+      }
+    }
+  };
+
+  const handleSaveAlias = async () => {
+    const clean = aliasInput.trim();
+    if (!clean) return;
+    setIsSavingAlias(true);
+    await ensureVisitor();
+    const res = await updateAttributionAlias(clean);
+    setIsSavingAlias(false);
+    if (res.ok && res.data?.visitor) {
+      setVisitor(res.data.visitor);
+      setAliasInput(res.data.visitor.displayAlias ?? clean);
+      showNotice('Attribution name updated.');
+    } else if (res.error) {
+      showNotice(res.error);
+    }
+  };
+
+  const handleGoogleSignIn = async () => {
+    setIsAuthBusy(true);
+    try {
+      await signInWithGoogle();
+    } catch {
+      showNotice('Sign-in popup was closed or blocked.');
+    } finally {
+      setIsAuthBusy(false);
+    }
+  };
+
+  const handleSignOut = async () => {
+    setIsAuthBusy(true);
+    try {
+      await logOut();
+      showNotice('Signed out. You remain free to explore and write anonymously.');
+    } catch {
+      showNotice('Could not sign out.');
+    } finally {
+      setIsAuthBusy(false);
+    }
+  };
+
+  const handleMigrateLocalCreations = async () => {
+    if (unmigratedLocal.length === 0) return;
+    setIsMigratingLocal(true);
+    await ensureVisitor();
+    const payload = unmigratedLocal.map((m) => ({
+      title: m.title,
+      text: m.text,
+      kind: m.kind,
+      cluster: m.cluster,
+      layoutMode: m.layoutMode,
+      seedOffset: m.seedOffset,
+      position: m.position,
+      accent: m.accent,
+      authorNote: m.authorNote,
+      glyphOverrides: m.glyphOverrides,
+    }));
+    const res = await importLocalCompositions(payload);
+    setIsMigratingLocal(false);
+    if (res.ok && res.data) {
+      markLocalCreationsMigrated();
+      setUnmigratedLocal([]);
+      showNotice(
+        `Cast ${res.data.compositions.length} local ${
+          res.data.compositions.length === 1 ? 'creation' : 'creations'
+        } into the shared universe.`
+      );
+    } else {
+      showNotice(res.error ?? 'Could not migrate local creations.');
+    }
+  };
+
+  const handleToggleHistory = async () => {
+    if (!selectedMessage) return;
+    if (showHistory) {
+      setShowHistory(false);
+      return;
+    }
+    setShowEnergyPanel(false);
+    setShowReportForm(false);
+    setShowHistory(true);
+    setIsLoadingHistory(true);
+    const res = await fetchCompositionHistory(selectedMessage.id);
+    setIsLoadingHistory(false);
+    if (res.ok && res.data) {
+      setHistoryEvents(res.data.events);
+    } else {
+      setHistoryEvents([]);
+    }
+  };
+
+  const handleRefineEnergy = async () => {
+    if (!selectedMessage || isRefiningEnergy) return;
+    setIsRefiningEnergy(true);
+    await ensureVisitor();
+    const res = await refineCompositionEnergy(selectedMessage.id);
+    setIsRefiningEnergy(false);
+    if (res.ok && res.data?.composition) {
+      const updated = res.data.composition;
+      setMessages((prev) =>
+        prev.map((m) =>
+          m.id === updated.id ? { ...updated, discovered: m.discovered } : m
+        )
+      );
+      showNotice('Text energy reading refined with contextual nuance.');
+    } else {
+      showNotice(res.error ?? 'Could not refine text energy reading right now.');
+    }
+  };
+
+  const handleSubmitReport = async () => {
+    if (!selectedMessage || !reportReason.trim()) return;
+    setIsSubmittingReport(true);
+    const res = await reportCompositionAbuse(selectedMessage.id, reportReason);
+    setIsSubmittingReport(false);
+    if (res.ok) {
+      setReportReason('');
+      setShowReportForm(false);
+      showNotice('Report recorded for safety review.');
+    } else {
+      showNotice(res.error ?? 'Could not submit report.');
     }
   };
 
@@ -383,26 +1540,98 @@ export function AstronymicView({
     }
   };
 
+  const isOwnedByCurrentVisitor = useCallback(
+    (m: UniverseMessage): boolean => {
+      if (isSharedSynced && visitor) {
+        return m.authorVisitorId === visitor.id;
+      }
+      return m.isUserCreated;
+    },
+    [isSharedSynced, visitor]
+  );
+
   const filteredMessages = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return messages.filter((m) => {
-      if (searchFilter === 'mine' && !m.isUserCreated) return false;
+      if (searchFilter === 'mine' && !isOwnedByCurrentVisitor(m)) return false;
+      if (searchFilter === 'glyphs' && m.kind !== 'loose_glyph') return false;
       if (!q) return true;
       const clusterName =
         UNIVERSE_CLUSTERS.find((c) => c.id === m.cluster)?.name.toLowerCase() ??
         '';
-      const canMatchText = m.isUserCreated || revealedIds.has(m.id);
+      const canMatchText = isOwnedByCurrentVisitor(m) || revealedIds.has(m.id);
       return (
         m.title.toLowerCase().includes(q) ||
         clusterName.includes(q) ||
+        (m.authorAlias && m.authorAlias.toLowerCase().includes(q)) ||
         (canMatchText && m.text.toLowerCase().includes(q))
       );
     });
-  }, [messages, searchQuery, searchFilter, revealedIds]);
+  }, [
+    messages,
+    searchQuery,
+    searchFilter,
+    revealedIds,
+    isOwnedByCurrentVisitor,
+  ]);
 
-  const composeWords = useMemo(
-    () => splitAstronymicWords(composeText),
+  const composeTokens = useMemo(
+    () => tokenizeAstronymicText(composeText),
     [composeText]
+  );
+  const composeWords = useMemo(
+    () =>
+      composeTokens
+        .filter((t) => t.kind === 'word')
+        .map((t) => (t.kind === 'word' ? t.letters : '')),
+    [composeTokens]
+  );
+  const composeSentenceCount = useMemo(() => {
+    const s = new Set(
+      composeTokens
+        .filter((t) => t.kind === 'word')
+        .map((t) => t.sentenceIndex)
+    );
+    return s.size;
+  }, [composeTokens]);
+
+  const liveComposeEnergy = useMemo(
+    () => analyzeTextEnergyDeterministic(composeText),
+    [composeText]
+  );
+  const liveComposeVisual = useMemo(
+    () => getEnergyVisualProfile(liveComposeEnergy),
+    [liveComposeEnergy]
+  );
+
+  const selectedEnergyReading = useMemo<EnergyReading | null>(() => {
+    if (!selectedMessage) return null;
+    if (
+      typeof selectedMessage.energy === 'number' &&
+      selectedMessage.sentimentClass
+    ) {
+      return normalizeEnergyReading(
+        {
+          energy: selectedMessage.energy,
+          confidence: selectedMessage.energyConfidence,
+          valenceMix: selectedMessage.valenceMix,
+          sentimentClass: selectedMessage.sentimentClass,
+          rationale: selectedMessage.energyRationale,
+          signals: selectedMessage.energySignals,
+          source: selectedMessage.energySource,
+        },
+        selectedMessage.text
+      );
+    }
+    return analyzeTextEnergyDeterministic(selectedMessage.text);
+  }, [selectedMessage]);
+
+  const selectedEnergyVisual = useMemo(
+    () =>
+      selectedEnergyReading
+        ? getEnergyVisualProfile(selectedEnergyReading)
+        : null,
+    [selectedEnergyReading]
   );
 
   const selectedRevealed = selectedMessage
@@ -412,15 +1641,57 @@ export function AstronymicView({
     ? UNIVERSE_CLUSTERS.find((c) => c.id === selectedMessage.cluster)
     : null;
 
+  const activeGlyphOverride =
+    selectedMessage && selectedGlyphIndex !== null
+      ? selectedMessage.glyphOverrides?.[selectedGlyphIndex]
+      : undefined;
+
+  const canRemoveSelected = selectedMessage
+    ? isOwnedByCurrentVisitor(selectedMessage)
+    : false;
+
+  const isLockedByOther = Boolean(
+    selectedMessage?.editLockVisitorId &&
+      selectedMessage.editLockVisitorId !== visitor?.id &&
+      (selectedMessage.editLockExpiresAt ?? 0) > Date.now()
+  );
+
+  const selectedEntityInfluenceCount = useMemo(() => {
+    if (!selectedEntity) return 0;
+    const entPos =
+      physicsBridgeRef.current?.getLiveEntityPosition(selectedEntity.id) ??
+      selectedEntity.position;
+    const rSq = selectedEntity.influenceRadius * selectedEntity.influenceRadius;
+    let count = 0;
+    for (const m of messages) {
+      const mp =
+        physicsBridgeRef.current?.getLiveCompositionPosition(m.id) ??
+        m.position;
+      const dx = mp[0] - entPos[0];
+      const dy = mp[1] - entPos[1];
+      const dz = mp[2] - entPos[2];
+      if (dx * dx + dy * dy + dz * dz <= rSq) {
+        count += 1;
+      }
+    }
+    return count;
+  }, [selectedEntity, messages]);
+
   return (
     <div className="relative w-full h-[calc(100vh-56px)] min-h-[540px] bg-[#04060b] overflow-hidden">
       {/* 3D Interactive Universe Canvas */}
       <UniverseCanvas
         messages={messages}
+        links={links}
+        celestialEntities={celestialEntities}
         mode={mode}
         composePhase={composePhase}
         selectedMessageId={selectedMessageId}
+        selectedEntityId={selectedEntityId}
+        selectedGlyphIndex={selectedGlyphIndex}
         activeCluster={activeCluster}
+        isMovingSelected={isMovingSelected}
+        isLinkingMode={isLinkingMode}
         composeText={composeText}
         composeLayoutMode={composeLayoutMode}
         composeSeedOffset={composeSeedOffset}
@@ -428,22 +1699,80 @@ export function AstronymicView({
         visualSettings={visualSettings}
         runeStyle={runeStyle}
         flightTarget={flightTarget}
+        physicsBridgeRef={physicsBridgeRef}
         onSelectMessage={handleSelectMessage}
+        onSelectEntity={handleSelectEntity}
+        onSelectGlyph={handleSelectGlyph}
+        onMoveMessage={handleMoveMessage}
         onNavReadout={setNavReadout}
       />
 
-      {/* Top-Left Contextual Navigation & Cluster Regions */}
+      {/* Top-Left Contextual Spatial Hierarchy (Level 1 -> Level 2 -> Level 3) */}
       <div className="pointer-events-none absolute top-4 left-4 sm:left-6 z-20 flex flex-col gap-2 max-w-[calc(100vw-160px)]">
         <div className="pointer-events-auto flex flex-wrap items-center gap-2">
           {mode !== 'explore' ? (
-            <button
-              type="button"
-              onClick={handleReturnToUniverse}
-              className="px-3 py-1.5 text-xs font-medium bg-[#0a0f1c]/90 border border-[#bacce8]/22 text-[#f0eee9] hover:border-[#7da8e6]/60 transition-colors cursor-pointer whitespace-nowrap inline-flex items-center gap-1.5"
-            >
-              <ArrowLeft className="w-3.5 h-3.5 text-[#7da8e6]" />
-              Return to Universe
-            </button>
+            <div className="flex flex-wrap items-center gap-1.5 bg-[#0a0f1c]/90 border border-[#bacce8]/20 px-2.5 py-1.5 text-xs">
+              <button
+                type="button"
+                onClick={handleReturnToUniverse}
+                className="text-[#c9d3e6] hover:text-[#f0eee9] transition-colors cursor-pointer whitespace-nowrap inline-flex items-center gap-1"
+              >
+                <ArrowLeft className="w-3.5 h-3.5 text-[#7da8e6]" />
+                <span>Universe</span>
+              </button>
+
+              {mode === 'inspect' && selectedEntity && !selectedMessage && (
+                <>
+                  <span className="text-[#657087]" aria-hidden="true">
+                    /
+                  </span>
+                  <span className="text-[#f0eee9] font-medium whitespace-nowrap">
+                    {selectedEntity.name}
+                  </span>
+                </>
+              )}
+
+              {mode === 'inspect' && selectedMessage && (
+                <>
+                  <span className="text-[#657087]" aria-hidden="true">
+                    /
+                  </span>
+                  <button
+                    type="button"
+                    onClick={handleBackToConstellation}
+                    className={`transition-colors cursor-pointer whitespace-nowrap ${
+                      selectedGlyphIndex === null
+                        ? 'text-[#f0eee9] font-medium'
+                        : 'text-[#9aa6bc] hover:text-[#f0eee9]'
+                    }`}
+                  >
+                    {selectedMessage.title}
+                  </button>
+                </>
+              )}
+
+              {mode === 'inspect' && selectedGlyph && (
+                <>
+                  <span className="text-[#657087]" aria-hidden="true">
+                    /
+                  </span>
+                  <span className="font-mono text-[#bfd8fb] whitespace-nowrap">
+                    Glyph #{selectedGlyph.orderInWord} · {selectedGlyph.char}
+                  </span>
+                </>
+              )}
+
+              {mode === 'compose' && (
+                <>
+                  <span className="text-[#657087]" aria-hidden="true">
+                    /
+                  </span>
+                  <span className="text-[#bfd8fb] whitespace-nowrap">
+                    {editingMessageId ? 'Refining Composition' : 'Live Composition'}
+                  </span>
+                </>
+              )}
+            </div>
           ) : (
             <div className="flex flex-wrap items-center gap-1 bg-[#0a0f1c]/88 border border-[#bacce8]/16 p-1">
               <button
@@ -483,6 +1812,23 @@ export function AstronymicView({
             {UNIVERSE_CLUSTERS.find((c) => c.id === activeCluster)?.subtitle}
           </div>
         )}
+
+        {mode === 'inspect' && isLinkingMode && selectedMessage && (
+          <div className="pointer-events-auto text-xs font-mono text-[#bfd8fb] bg-[#0a0f1c]/90 border border-[#7da8e6]/45 px-2.5 py-1 inline-flex items-center gap-2 w-fit">
+            <span>
+              Click any other constellation or glyph to connect with{' '}
+              <strong className="text-[#f0eee9]">{selectedMessage.title}</strong>
+            </span>
+            <button
+              type="button"
+              onClick={() => setIsLinkingMode(false)}
+              className="text-[#9aa6bc] hover:text-[#f0eee9] cursor-pointer"
+              aria-label="Cancel connecting"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
       </div>
 
       {/* Top-Right Compact Utility Actions */}
@@ -492,6 +1838,7 @@ export function AstronymicView({
           onClick={() => {
             setShowSearch((v) => !v);
             setShowAppearance(false);
+            setShowIdentity(false);
           }}
           aria-pressed={showSearch}
           className={`px-3 py-1.5 text-xs font-medium border transition-colors cursor-pointer whitespace-nowrap inline-flex items-center gap-1.5 ${
@@ -518,6 +1865,7 @@ export function AstronymicView({
           onClick={() => {
             setShowAppearance((v) => !v);
             setShowSearch(false);
+            setShowIdentity(false);
             setDockCollapsed(false);
           }}
           aria-pressed={showAppearance}
@@ -530,9 +1878,176 @@ export function AstronymicView({
           <SlidersHorizontal className="w-3.5 h-3.5" />
           <span className="hidden sm:inline">Optics</span>
         </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            setShowIdentity((v) => !v);
+            setShowSearch(false);
+            setShowAppearance(false);
+          }}
+          aria-pressed={showIdentity}
+          title="Visitor attribution & optional Google sign-in"
+          className={`relative px-3 py-1.5 text-xs font-medium border transition-colors cursor-pointer whitespace-nowrap inline-flex items-center gap-1.5 ${
+            showIdentity
+              ? 'bg-[#1a253d] border-[#7da8e6]/60 text-[#f0eee9]'
+              : 'bg-[#0a0f1c]/88 border-[#bacce8]/18 text-[#c9d3e6] hover:text-[#f0eee9] hover:border-[#bacce8]/35'
+          }`}
+        >
+          <User className="w-3.5 h-3.5" />
+          <span className="hidden md:inline max-w-[110px] truncate">
+            {visitor?.displayAlias ?? 'Visitor'}
+          </span>
+          {unmigratedLocal.length > 0 && (
+            <span
+              className="w-1.5 h-1.5 bg-[#d9c298]"
+              aria-label="Local creations ready to cast"
+            />
+          )}
+        </button>
       </div>
 
-      {/* Contextual Search & Saved Constellations Drawer (Top-Right Popover) */}
+      {/* Quiet Inline Event / Conflict Notice */}
+      {notice && (
+        <div
+          role="status"
+          className="pointer-events-auto absolute top-16 left-1/2 -translate-x-1/2 z-30 max-w-[min(460px,calc(100vw-2rem))] bg-[#0a0f1c]/95 border border-[#7da8e6]/40 px-3.5 py-2 text-xs text-[#e5ebf6] flex items-center gap-3"
+        >
+          <span>{notice}</span>
+          <button
+            type="button"
+            onClick={() => setNotice(null)}
+            aria-label="Dismiss notice"
+            className="text-[#8e9bb2] hover:text-[#f0eee9] cursor-pointer shrink-0"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
+
+      {/* Subtle Visitor Identity, Attribution & Local Migration Popover */}
+      {showIdentity && (
+        <div className="pointer-events-auto absolute top-14 right-4 sm:right-6 z-30 w-[min(330px,calc(100vw-2rem))] bg-[#0a0f1c]/95 border border-[#bacce8]/22 p-4 flex flex-col gap-3.5 text-xs">
+          <div className="flex items-start justify-between gap-2">
+            <div>
+              <div className="font-display text-sm font-medium text-[#f0eee9]">
+                {visitor?.kind === 'authenticated'
+                  ? 'Signed-in Visitor'
+                  : 'Anonymous Visitor'}
+              </div>
+              <p className="text-[11px] text-[#8d99b0] mt-0.5 leading-relaxed">
+                {visitor?.kind === 'authenticated'
+                  ? visitor.email ?? 'Your creations remain linked across sessions.'
+                  : 'Explore and write freely without an account. Sign in optionally to keep your constellations across devices.'}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowIdentity(false)}
+              aria-label="Close visitor panel"
+              className="p-1 text-[#9aa6bc] hover:text-[#f0eee9] cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+
+          <div className="flex flex-col gap-1.5 pt-2.5 border-t border-[#bacce8]/12">
+            <label
+              htmlFor="visitor-alias-input"
+              className="font-mono text-[11px] text-[#9aa6bc]"
+            >
+              Subtle Attribution Name
+            </label>
+            <div className="flex items-center gap-1.5">
+              <input
+                id="visitor-alias-input"
+                type="text"
+                maxLength={28}
+                value={aliasInput}
+                onChange={(e) => setAliasInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') void handleSaveAlias();
+                }}
+                placeholder="e.g. Wanderer, Lyra..."
+                className="flex-1 min-w-0 px-2.5 py-1.5 text-xs bg-[#0f1628] border border-[#bacce8]/22 text-[#f0eee9] placeholder:text-[#657087] focus:outline-none focus:border-[#7da8e6]"
+              />
+              <button
+                type="button"
+                disabled={isSavingAlias || !aliasInput.trim()}
+                onClick={() => void handleSaveAlias()}
+                className="px-2.5 py-1.5 text-xs font-medium bg-[#141d31] border border-[#bacce8]/22 text-[#f0eee9] hover:border-[#7da8e6]/60 disabled:opacity-40 cursor-pointer"
+              >
+                Save
+              </button>
+            </div>
+          </div>
+
+          <div className="pt-2.5 border-t border-[#bacce8]/12 flex items-center justify-between gap-2">
+            {visitor?.kind === 'authenticated' ? (
+              <button
+                type="button"
+                disabled={isAuthBusy}
+                onClick={() => void handleSignOut()}
+                className="w-full px-3 py-1.5 text-xs font-medium bg-transparent border border-[#bacce8]/22 text-[#c9d3e6] hover:text-[#f0eee9] hover:border-[#bacce8]/40 disabled:opacity-40 transition-colors cursor-pointer inline-flex items-center justify-center gap-1.5"
+              >
+                <LogOut className="w-3.5 h-3.5" />
+                Sign Out
+              </button>
+            ) : (
+              <button
+                type="button"
+                disabled={isAuthBusy}
+                onClick={() => void handleGoogleSignIn()}
+                className="w-full px-3 py-1.5 text-xs font-semibold bg-[#7da8e6] text-[#05080f] hover:bg-[#97bdf0] disabled:opacity-40 transition-colors cursor-pointer inline-flex items-center justify-center gap-1.5"
+              >
+                <LogIn className="w-3.5 h-3.5" />
+                Sign in with Google
+              </button>
+            )}
+          </div>
+
+          {unmigratedLocal.length > 0 && isSharedSynced && (
+            <div className="pt-2.5 border-t border-[#bacce8]/12 flex flex-col gap-2">
+              <p className="text-[11px] text-[#c9d3e6]">
+                Found {unmigratedLocal.length} earlier local{' '}
+                {unmigratedLocal.length === 1 ? 'creation' : 'creations'} saved
+                in this browser.
+              </p>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  disabled={isMigratingLocal}
+                  onClick={() => void handleMigrateLocalCreations()}
+                  className="flex-1 px-2.5 py-1.5 text-xs font-medium bg-[#1a253d] border border-[#7da8e6]/50 text-[#f0eee9] hover:bg-[#223050] disabled:opacity-40 cursor-pointer inline-flex items-center justify-center gap-1.5"
+                >
+                  <Upload className="w-3.5 h-3.5 text-[#7da8e6]" />
+                  {isMigratingLocal
+                    ? 'Casting...'
+                    : 'Cast to Shared Universe'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    markLocalCreationsMigrated();
+                    setUnmigratedLocal([]);
+                  }}
+                  className="px-2 py-1.5 text-[11px] text-[#8d99b0] hover:text-[#f0eee9] cursor-pointer"
+                >
+                  Skip
+                </button>
+              </div>
+            </div>
+          )}
+
+          {isSharedSynced && onlineCount > 1 && (
+            <div className="pt-2 border-t border-[#bacce8]/10 text-[11px] font-mono text-[#8d99b0]">
+              {onlineCount} visitors currently exploring this space
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Contextual Search & Saved Constellations Drawer */}
       {showSearch && (
         <div className="pointer-events-auto absolute top-14 right-4 sm:right-6 z-30 w-[min(360px,calc(100vw-2rem))] max-h-[65vh] bg-[#0a0f1c]/95 border border-[#bacce8]/22 flex flex-col overflow-hidden">
           <div className="p-3 border-b border-[#bacce8]/12 flex items-center gap-2">
@@ -542,7 +2057,7 @@ export function AstronymicView({
               autoFocus
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search constellations or clusters..."
+              placeholder="Search constellations, glyphs, clusters..."
               className="flex-1 bg-transparent text-xs text-[#f0eee9] placeholder:text-[#657087] focus:outline-none"
             />
             <button
@@ -577,23 +2092,74 @@ export function AstronymicView({
                     : 'text-[#9aa6bc] hover:text-[#f0eee9]'
                 }`}
               >
-                Created ({messages.filter((m) => m.isUserCreated).length})
+                Yours (
+                {messages.filter((m) => isOwnedByCurrentVisitor(m)).length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setSearchFilter('glyphs')}
+                className={`px-2 py-0.5 cursor-pointer transition-colors ${
+                  searchFilter === 'glyphs'
+                    ? 'text-[#f0eee9] bg-[#1a253d]'
+                    : 'text-[#9aa6bc] hover:text-[#f0eee9]'
+                }`}
+              >
+                Glyphs ({messages.filter((m) => m.kind === 'loose_glyph').length})
               </button>
             </div>
-            <span className="font-mono text-[11px] text-[#657087]">
-              Select to approach
-            </span>
           </div>
+
+          {celestialEntities.length > 0 && !searchQuery.trim() && (
+            <div className="border-b border-[#bacce8]/14 bg-[#070b15]">
+              <div className="px-3.5 pt-2 pb-1 text-[10px] font-mono uppercase tracking-wider text-[#78859d]">
+                Celestial Phenomena
+              </div>
+              <div className="divide-y divide-[#bacce8]/8">
+                {celestialEntities.map((ent) => {
+                  const isWhite = ent.kind === 'white_hole';
+                  return (
+                    <button
+                      key={ent.id}
+                      type="button"
+                      onClick={() => handleSelectEntity(ent.id)}
+                      className={`w-full px-3.5 py-2 text-left hover:bg-[#141d31] transition-colors cursor-pointer flex items-center justify-between gap-3 ${
+                        selectedEntityId === ent.id ? 'bg-[#141d31]' : ''
+                      }`}
+                    >
+                      <div className="min-w-0">
+                        <div className="font-display text-xs font-medium text-[#f0eee9] truncate">
+                          {ent.name}
+                        </div>
+                        <div className="text-[11px] text-[#9aa6bc] mt-0.5 truncate">
+                          {isWhite
+                            ? 'White Hole · Radiant Outflow'
+                            : 'Black Hole · Gravitational Well'}
+                        </div>
+                      </div>
+                      <span
+                        className="w-2 h-2 shrink-0"
+                        style={{
+                          backgroundColor: isWhite ? '#f5e2ba' : '#a88cf0',
+                        }}
+                        aria-hidden="true"
+                      />
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
 
           <div className="overflow-y-auto divide-y divide-[#bacce8]/10">
             {filteredMessages.length === 0 ? (
               <div className="px-4 py-6 text-center text-xs text-[#657087]">
-                No matching constellations found.
+                No matching celestial objects found.
               </div>
             ) : (
               filteredMessages.map((msg) => {
                 const cl = UNIVERSE_CLUSTERS.find((c) => c.id === msg.cluster);
-                const isRevealed = msg.isUserCreated || revealedIds.has(msg.id);
+                const isRevealed =
+                  isOwnedByCurrentVisitor(msg) || revealedIds.has(msg.id);
                 return (
                   <button
                     key={msg.id}
@@ -613,7 +2179,9 @@ export function AstronymicView({
                         <span className="font-mono">
                           {isRevealed
                             ? msg.text
-                            : `${splitAstronymicWords(msg.text).join('').length} stars`}
+                            : msg.kind === 'loose_glyph'
+                              ? '1 loose glyph'
+                              : `${splitAstronymicWords(msg.text).join('').length} stars`}
                         </span>
                       </div>
                     </div>
@@ -632,44 +2200,58 @@ export function AstronymicView({
         </div>
       )}
 
-      {/* Layer 1: Floating Editorial Human-Language Input (Compose Mode) */}
+      {/* Floating Editorial Human-Language Input (Compose Mode, Multi-Sentence Ready) */}
       {mode === 'compose' && (
         <div
           className={`pointer-events-none absolute inset-x-0 bottom-[118px] sm:bottom-[108px] z-20 flex flex-col items-center px-4 transition-opacity duration-500 ${
             composePhase === 'casting' ? 'opacity-0' : 'opacity-100'
           }`}
         >
-          <div className="pointer-events-auto w-full max-w-[640px] flex flex-col items-center gap-2">
+          <div className="pointer-events-auto w-full max-w-[660px] flex flex-col items-center gap-2">
             <label htmlFor="astro-live-input" className="sr-only">
-              Write a message to form stars
+              Write a word, phrase, or multi-sentence message to form stars
             </label>
-            <input
+            <textarea
               ref={composeInputRef}
               id="astro-live-input"
-              type="text"
+              rows={composeText.includes('\n') ? 2 : 1}
               value={composeText}
               onChange={(e) => setComposeText(e.target.value)}
               onKeyDown={(e) => {
-                if (e.key === 'Enter' && composeWords.length > 0) {
+                if (e.key === 'Enter' && !e.shiftKey && composeWords.length > 0) {
                   e.preventDefault();
                   setComposePhase('casting');
                 }
               }}
-              placeholder="Write a word or message into the dark..."
+              placeholder="Write a glyph, word, or sentence into the dark..."
               autoComplete="off"
               spellCheck={false}
-              className="w-full text-center font-display text-xl sm:text-2xl font-medium tracking-wide bg-transparent border-b border-[#bacce8]/25 focus:border-[#7da8e6] text-[#f0eee9] placeholder:text-[#657087] py-2 px-3 focus:outline-none transition-colors"
+              className="w-full resize-none text-center font-display text-xl sm:text-2xl font-medium tracking-wide bg-transparent border-b border-[#bacce8]/25 focus:border-[#7da8e6] text-[#f0eee9] placeholder:text-[#657087] py-2 px-3 focus:outline-none transition-colors"
             />
-            <div className="flex items-center gap-2 text-[11px] font-mono text-[#9aa6bc]">
+            <div className="flex flex-wrap items-center justify-center gap-2 text-[11px] font-mono text-[#9aa6bc]">
               <span>
                 {composeWords.length === 0
-                  ? 'Each letter materializes into its Astronymic star glyph'
-                  : `${composeWords.length} ${composeWords.length === 1 ? 'word' : 'words'} · ${composeWords.join('').length} stars`}
+                  ? 'Spaces, punctuation & Shift+Enter shape constellation cadence'
+                  : `${composeWords.length} ${composeWords.length === 1 ? 'word' : 'words'} · ${composeWords.join('').length} glyphs${composeSentenceCount > 1 ? ` · ${composeSentenceCount} sentences` : ''}`}
               </span>
               {composeWords.length > 0 && (
                 <>
                   <span aria-hidden="true">·</span>
-                  <span>Press Enter when ready to place in universe</span>
+                  <span className="inline-flex items-center gap-1.5 text-[#c9d3e6]">
+                    <span
+                      className="w-2 h-2 shrink-0"
+                      style={{ backgroundColor: liveComposeVisual.energyTintHex }}
+                      aria-hidden="true"
+                    />
+                    <span>
+                      {getSentimentDisplayLabel(liveComposeEnergy.sentimentClass)}
+                    </span>
+                    <span className="text-[#8d99b0] tabular-nums">
+                      ({Math.round(liveComposeEnergy.confidence * 100)}% certainty)
+                    </span>
+                  </span>
+                  <span aria-hidden="true">·</span>
+                  <span>Enter to cast · Shift+Enter for new line</span>
                 </>
               )}
             </div>
@@ -702,9 +2284,8 @@ export function AstronymicView({
         )}
       </div>
 
-      {/* Unified Collapsible Bottom Control Dock (Zero Center Occlusion) */}
-      <div className="pointer-events-none fixed sm:absolute bottom-4 left-1/2 -translate-x-1/2 z-20 w-[min(920px,calc(100vw-1.5rem))] flex flex-col items-center gap-1.5">
-        {/* Collapse / Expand toggle */}
+      {/* Unified Collapsible Bottom Control Dock */}
+      <div className="pointer-events-none fixed sm:absolute bottom-4 left-1/2 -translate-x-1/2 z-20 w-[min(940px,calc(100vw-1.5rem))] flex flex-col items-center gap-1.5">
         <button
           type="button"
           onClick={() => setDockCollapsed((v) => !v)}
@@ -725,7 +2306,7 @@ export function AstronymicView({
 
         {!dockCollapsed && (
           <div className="pointer-events-auto w-full bg-[#0a0f1c]/94 border border-[#bacce8]/20 flex flex-col">
-            {/* Optional Optics / Visual Atmosphere Controls Drawer */}
+            {/* Optional Optics Drawer */}
             {showAppearance && (
               <div className="px-4 py-3 border-b border-[#bacce8]/14 grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-3 items-center text-[11px]">
                 <label className="flex flex-col gap-1 text-[#9aa6bc]">
@@ -902,7 +2483,7 @@ export function AstronymicView({
               </div>
             )}
 
-            {/* Main Mode-Specific Dock Content */}
+            {/* LEVEL 1: Explore Mode */}
             {mode === 'explore' && (
               <div className="px-4 py-2.5 flex flex-wrap items-center justify-between gap-3">
                 <div className="flex items-center gap-3 text-xs text-[#9aa6bc] min-w-0">
@@ -913,8 +2494,8 @@ export function AstronymicView({
                     ·
                   </span>
                   <span className="truncate hidden sm:inline">
-                    Drag to orbit · Scroll to zoom · Click any constellation to
-                    approach
+                    Drag to orbit · Scroll to zoom · Click any constellation or
+                    loose glyph
                   </span>
                 </div>
 
@@ -924,7 +2505,15 @@ export function AstronymicView({
                     onClick={handleExploreNext}
                     className="px-3 py-1.5 text-xs font-medium bg-[#131b2d] border border-[#bacce8]/20 text-[#d5dfef] hover:text-[#f0eee9] hover:border-[#bacce8]/40 transition-colors cursor-pointer whitespace-nowrap"
                   >
-                    Visit Constellation
+                    Visit
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowAlphabet(true)}
+                    className="px-3 py-1.5 text-xs font-medium bg-[#131b2d] border border-[#bacce8]/20 text-[#d5dfef] hover:text-[#f0eee9] hover:border-[#bacce8]/40 transition-colors cursor-pointer whitespace-nowrap inline-flex items-center gap-1.5"
+                  >
+                    <Plus className="w-3.5 h-3.5 text-[#7da8e6]" />
+                    Drop Glyph
                   </button>
                   <button
                     type="button"
@@ -938,8 +2527,272 @@ export function AstronymicView({
               </div>
             )}
 
-            {mode === 'inspect' && selectedMessage && (
+            {/* LEVEL 3: Individual Glyph Inspector */}
+            {mode === 'inspect' && selectedMessage && selectedGlyph && (
               <div className="px-4 py-3 flex flex-col gap-3">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5 min-w-0">
+                    <span className="font-display text-sm font-semibold text-[#f0eee9]">
+                      Glyph #{selectedGlyph.orderInWord} · {selectedGlyph.char}
+                    </span>
+                    <span className="text-xs font-mono text-[#9aa6bc]">
+                      {selectedGlyph.glyphDef.category}
+                    </span>
+                    <span className="text-xs text-[#657087]" aria-hidden="true">
+                      ·
+                    </span>
+                    <span className="text-xs font-mono text-[#9aa6bc]">
+                      {selectedGlyph.glyphDef.shape}
+                    </span>
+                    {selectedGlyph.glyphDef.note && (
+                      <>
+                        <span
+                          className="text-xs text-[#657087]"
+                          aria-hidden="true"
+                        >
+                          ·
+                        </span>
+                        <span className="text-xs text-[#9aa6bc]">
+                          {selectedGlyph.glyphDef.note}
+                        </span>
+                      </>
+                    )}
+                  </div>
+
+                  <div className="flex items-center gap-2 shrink-0">
+                    {activeGlyphOverride && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleUpdateGlyphOverride(
+                            selectedGlyph.charIndex,
+                            () => null
+                          )
+                        }
+                        className="px-2.5 py-1 text-xs font-mono text-[#9aa6bc] hover:text-[#f0eee9] border border-[#bacce8]/18 cursor-pointer"
+                      >
+                        Reset Glyph
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={handleBackToConstellation}
+                      className="px-3 py-1.5 text-xs font-medium bg-[#141d31] border border-[#bacce8]/22 text-[#f0eee9] hover:border-[#7da8e6]/60 cursor-pointer whitespace-nowrap"
+                    >
+                      Back to Constellation
+                    </button>
+                  </div>
+                </div>
+
+                {/* Level 3 Editable Glyph Controls */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 pt-2 border-t border-[#bacce8]/12 text-[11px]">
+                  <label className="flex flex-col gap-1 text-[#9aa6bc]">
+                    <span className="font-mono">Swap Canonical Letter</span>
+                    <select
+                      value={selectedGlyph.char}
+                      onChange={(e) =>
+                        handleSwapGlyphLetter(
+                          selectedGlyph.charIndex,
+                          e.target.value
+                        )
+                      }
+                      className="px-2 py-1 text-xs font-mono bg-[#0f1628] border border-[#bacce8]/22 text-[#f0eee9] focus:outline-none focus:border-[#7da8e6] cursor-pointer"
+                    >
+                      {ALL_LETTERS.map((ch) => (
+                        <option key={ch} value={ch}>
+                          {ch}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+
+                  <label className="flex flex-col gap-1 text-[#9aa6bc]">
+                    <span className="flex justify-between font-mono">
+                      <span>Emphasis Scale</span>
+                      <span className="tabular-nums text-[#f0eee9]">
+                        {(activeGlyphOverride?.scale ?? 1).toFixed(2)}×
+                      </span>
+                    </span>
+                    <input
+                      type="range"
+                      min={0.75}
+                      max={1.45}
+                      step={0.05}
+                      value={activeGlyphOverride?.scale ?? 1}
+                      onChange={(e) => {
+                        const val = Number(e.target.value);
+                        handleUpdateGlyphOverride(
+                          selectedGlyph.charIndex,
+                          (prev) => ({ ...prev, scale: val })
+                        );
+                      }}
+                      className="accent-[#7da8e6] cursor-pointer"
+                    />
+                  </label>
+
+                  <div className="flex flex-col gap-1 text-[#9aa6bc]">
+                    <span className="font-mono">Local Offset (X · Y · Z)</span>
+                    <div className="grid grid-cols-3 gap-1.5">
+                      {(['X', 'Y', 'Z'] as const).map((axis, idx) => {
+                        const cur = activeGlyphOverride?.offset?.[idx] ?? 0;
+                        return (
+                          <input
+                            key={axis}
+                            type="range"
+                            min={-1.0}
+                            max={1.0}
+                            step={0.1}
+                            title={`Offset ${axis}: ${cur.toFixed(1)}`}
+                            value={cur}
+                            onChange={(e) => {
+                              const v = Number(e.target.value);
+                              handleUpdateGlyphOverride(
+                                selectedGlyph.charIndex,
+                                (prev) => {
+                                  const nextOff: [number, number, number] = [
+                                    prev.offset?.[0] ?? 0,
+                                    prev.offset?.[1] ?? 0,
+                                    prev.offset?.[2] ?? 0,
+                                  ];
+                                  nextOff[idx] = v;
+                                  return { ...prev, offset: nextOff };
+                                }
+                              );
+                            }}
+                            className="accent-[#7da8e6] cursor-pointer w-full"
+                          />
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <div className="flex flex-col gap-1 text-[#9aa6bc]">
+                    <span className="font-mono">Glyph Starlight Tint</span>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleUpdateGlyphOverride(
+                            selectedGlyph.charIndex,
+                            (prev) => {
+                              const { accent: _unused, ...rest } = prev;
+                              void _unused;
+                              return Object.keys(rest).length > 0 ? rest : null;
+                            }
+                          )
+                        }
+                        className={`px-2 py-0.5 text-[10px] font-mono border cursor-pointer ${
+                          !activeGlyphOverride?.accent
+                            ? 'border-[#f0eee9] text-[#f0eee9] bg-[#1a253d]'
+                            : 'border-[#bacce8]/20 text-[#9aa6bc] hover:text-[#f0eee9]'
+                        }`}
+                      >
+                        Inherit
+                      </button>
+                      {ACCENT_OPTIONS.map((acc) => (
+                        <button
+                          key={acc}
+                          type="button"
+                          onClick={() =>
+                            handleUpdateGlyphOverride(
+                              selectedGlyph.charIndex,
+                              (prev) => ({ ...prev, accent: acc })
+                            )
+                          }
+                          title={STAR_ACCENT_PALETTE[acc].label}
+                          className={`w-5 h-5 border cursor-pointer ${
+                            activeGlyphOverride?.accent === acc
+                              ? 'border-[#f0eee9]'
+                              : 'border-[#bacce8]/25 opacity-70 hover:opacity-100'
+                          }`}
+                          style={{
+                            backgroundColor: STAR_ACCENT_PALETTE[acc].swatch,
+                          }}
+                        />
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* CELESTIAL PHENOMENON INSPECTOR (White Hole / Black Hole) */}
+            {mode === 'inspect' && selectedEntity && !selectedMessage && (
+              <div className="px-4 py-3 flex flex-wrap items-start justify-between gap-3">
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
+                    <span
+                      className="w-2 h-2 shrink-0 self-center"
+                      style={{
+                        backgroundColor:
+                          selectedEntity.kind === 'white_hole'
+                            ? '#f5e2ba'
+                            : '#a88cf0',
+                      }}
+                      aria-hidden="true"
+                    />
+                    <h2 className="font-display text-base font-semibold text-[#f0eee9]">
+                      {selectedEntity.name}
+                    </h2>
+                    <span className="text-xs font-mono text-[#9aa6bc]">
+                      {selectedEntity.kind === 'white_hole'
+                        ? 'White Hole'
+                        : 'Black Hole'}
+                    </span>
+                    <span
+                      aria-hidden="true"
+                      className="text-xs text-[#657087]"
+                    >
+                      ·
+                    </span>
+                    <span className="text-xs font-mono tabular-nums text-[#9aa6bc]">
+                      Field {selectedEntity.influenceRadius.toFixed(0)} ly
+                    </span>
+                    <span
+                      aria-hidden="true"
+                      className="text-xs text-[#657087]"
+                    >
+                      ·
+                    </span>
+                    <span className="text-xs font-mono tabular-nums text-[#9aa6bc]">
+                      Horizon {selectedEntity.eventHorizonRadius.toFixed(1)} ly
+                    </span>
+                    <span
+                      aria-hidden="true"
+                      className="text-xs text-[#657087]"
+                    >
+                      ·
+                    </span>
+                    <span className="text-xs font-mono tabular-nums text-[#c9d3e6]">
+                      {selectedEntityInfluenceCount}{' '}
+                      {selectedEntityInfluenceCount === 1
+                        ? 'constellation'
+                        : 'constellations'}{' '}
+                      in field
+                    </span>
+                  </div>
+                  <p className="mt-1 text-xs text-[#9aa6bc] max-w-[660px]">
+                    {selectedEntity.kind === 'white_hole'
+                      ? 'Radiant outflow singularity. Gently buoys nearby constellations outward along helical currents and eases gravitational distortion.'
+                      : 'Gravitational well and accretion horizon. Draws nearby constellations into orbital drift and bends their starlight bridges under tidal shear.'}
+                  </p>
+                </div>
+
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={handleReturnToUniverse}
+                    className="px-3 py-1.5 text-xs font-medium bg-[#141d31] border border-[#bacce8]/22 text-[#f0eee9] hover:border-[#7da8e6]/60 transition-colors cursor-pointer whitespace-nowrap"
+                  >
+                    Return to Universe
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* LEVEL 2: Constellation Inspector */}
+            {mode === 'inspect' && selectedMessage && !selectedGlyph && (
+              <div className="px-4 py-3 flex flex-col gap-2.5">
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
@@ -956,13 +2809,56 @@ export function AstronymicView({
                         ·
                       </span>
                       <span className="text-xs font-mono tabular-nums text-[#9aa6bc]">
+                        {selectedMessage.kind === 'loose_glyph'
+                          ? 'Loose Glyph'
+                          : `${selectedGeometry?.glyphs.length ?? 0} glyphs`}
+                      </span>
+                      <span
+                        aria-hidden="true"
+                        className="text-xs text-[#657087]"
+                      >
+                        ·
+                      </span>
+                      <span className="text-xs font-mono tabular-nums text-[#9aa6bc]">
                         {formatDate(selectedMessage.createdAt)}
                       </span>
+                      {selectedMessage.authorAlias && (
+                        <>
+                          <span
+                            aria-hidden="true"
+                            className="text-xs text-[#657087]"
+                          >
+                            ·
+                          </span>
+                          <span className="text-xs text-[#8d99b0]">
+                            by {selectedMessage.authorAlias}
+                          </span>
+                        </>
+                      )}
+                      {selectedLiveDistortion > 0.08 && (
+                        <>
+                          <span
+                            aria-hidden="true"
+                            className="text-xs text-[#657087]"
+                          >
+                            ·
+                          </span>
+                          <span className="text-xs font-mono tabular-nums text-[#c9b4f2]">
+                            Tidal {Math.round(selectedLiveDistortion * 100)}%
+                          </span>
+                        </>
+                      )}
                     </div>
 
+                    {isLockedByOther && (
+                      <p className="mt-1 text-[11px] font-mono text-[#d9c298]">
+                        Another visitor is currently adjusting this constellation.
+                      </p>
+                    )}
+
                     {selectedRevealed ? (
-                      <div className="mt-1.5 flex flex-wrap items-baseline gap-x-3 gap-y-1">
-                        <span className="font-display text-sm tracking-widest text-[#bfd8fb] uppercase">
+                      <div className="mt-1 flex flex-wrap items-baseline gap-x-3 gap-y-1">
+                        <span className="font-display text-sm tracking-widest text-[#bfd8fb] uppercase whitespace-pre-line">
                           {selectedMessage.text}
                         </span>
                         {selectedMessage.authorNote && (
@@ -973,8 +2869,8 @@ export function AstronymicView({
                       </div>
                     ) : (
                       <p className="mt-1 text-xs text-[#8d99b0]">
-                        Written message concealed · Decipher the stars or reveal
-                        the script below.
+                        Message concealed · Click any star glyph to inspect at
+                        Level 3, or reveal the script.
                       </p>
                     )}
                   </div>
@@ -992,14 +2888,50 @@ export function AstronymicView({
                       {selectedRevealed ? (
                         <>
                           <EyeOff className="w-3.5 h-3.5" />
-                          Hide Message
+                          Hide
                         </>
                       ) : (
                         <>
                           <Eye className="w-3.5 h-3.5" />
-                          Reveal Message
+                          Reveal
                         </>
                       )}
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => void handleToggleMoveMode()}
+                      aria-pressed={isMovingSelected}
+                      title="Drag constellation in 3D space"
+                      className={`px-2.5 py-1.5 text-xs font-medium border transition-colors cursor-pointer whitespace-nowrap inline-flex items-center gap-1 ${
+                        isMovingSelected
+                          ? 'bg-[#1a253d] border-[#7da8e6]/65 text-[#bfd8fb]'
+                          : 'bg-transparent border-[#bacce8]/18 text-[#c9d3e6] hover:text-[#f0eee9]'
+                      }`}
+                    >
+                      <Move className="w-3.5 h-3.5" />
+                      Move
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (isMovingSelected && selectedMessage) {
+                          flushPendingPositionAndReleaseLock(selectedMessage.id);
+                          setIsMovingSelected(false);
+                        }
+                        setIsLinkingMode((v) => !v);
+                      }}
+                      aria-pressed={isLinkingMode}
+                      title="Connect or disconnect a luminous bridge to another constellation"
+                      className={`px-2.5 py-1.5 text-xs font-medium border transition-colors cursor-pointer whitespace-nowrap inline-flex items-center gap-1 ${
+                        isLinkingMode
+                          ? 'bg-[#1a253d] border-[#7da8e6]/65 text-[#bfd8fb]'
+                          : 'bg-transparent border-[#bacce8]/18 text-[#c9d3e6] hover:text-[#f0eee9]'
+                      }`}
+                    >
+                      <Link2 className="w-3.5 h-3.5" />
+                      Connect
                     </button>
 
                     <button
@@ -1017,15 +2949,7 @@ export function AstronymicView({
 
                     <button
                       type="button"
-                      onClick={() =>
-                        setMessages((prev) =>
-                          prev.map((m) =>
-                            m.id === selectedMessage.id
-                              ? { ...m, seedOffset: m.seedOffset + 1 }
-                              : m
-                          )
-                        )
-                      }
+                      onClick={() => void handleRearrangeSelected()}
                       title="Re-arrange constellation layout"
                       className="px-2.5 py-1.5 text-xs font-medium bg-transparent border border-[#bacce8]/18 text-[#c9d3e6] hover:text-[#f0eee9] transition-colors cursor-pointer whitespace-nowrap inline-flex items-center gap-1"
                     >
@@ -1060,11 +2984,74 @@ export function AstronymicView({
                       PNG
                     </button>
 
-                    {selectedMessage.isUserCreated && (
+                    {selectedEnergyReading && selectedEnergyVisual && (
                       <button
                         type="button"
-                        onClick={() => handleDeleteMessage(selectedMessage.id)}
-                        title="Remove constellation from universe"
+                        onClick={() => {
+                          setShowEnergyPanel((v) => !v);
+                          setShowHistory(false);
+                          setShowReportForm(false);
+                        }}
+                        aria-pressed={showEnergyPanel}
+                        title="Inspect text energy reading"
+                        className={`px-2.5 py-1.5 text-xs font-medium border transition-colors cursor-pointer whitespace-nowrap inline-flex items-center gap-1.5 ${
+                          showEnergyPanel
+                            ? 'bg-[#1a253d] border-[#7da8e6]/60 text-[#f0eee9]'
+                            : 'bg-transparent border-[#bacce8]/18 text-[#c9d3e6] hover:text-[#f0eee9]'
+                        }`}
+                      >
+                        <span
+                          className="w-2 h-2 shrink-0"
+                          style={{
+                            backgroundColor: selectedEnergyVisual.energyTintHex,
+                          }}
+                          aria-hidden="true"
+                        />
+                        <span>{selectedEnergyVisual.label}</span>
+                      </button>
+                    )}
+
+                    {isSharedSynced && (
+                      <button
+                        type="button"
+                        onClick={() => void handleToggleHistory()}
+                        aria-pressed={showHistory}
+                        title="View composition history"
+                        className={`p-1.5 border transition-colors cursor-pointer ${
+                          showHistory
+                            ? 'bg-[#1a253d] border-[#7da8e6]/60 text-[#bfd8fb]'
+                            : 'text-[#9aa6bc] hover:text-[#f0eee9] border-[#bacce8]/15'
+                        }`}
+                      >
+                        <Clock className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+
+                    {isSharedSynced && !canRemoveSelected && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowReportForm((v) => !v);
+                          setShowEnergyPanel(false);
+                          setShowHistory(false);
+                        }}
+                        aria-pressed={showReportForm}
+                        title="Report genuine abuse or illegal content"
+                        className={`p-1.5 border transition-colors cursor-pointer ${
+                          showReportForm
+                            ? 'bg-[#1a253d] border-[#d46a6a]/60 text-[#e8a2a2]'
+                            : 'text-[#9aa6bc] hover:text-[#e8a2a2] border-[#bacce8]/15'
+                        }`}
+                      >
+                        <Flag className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+
+                    {canRemoveSelected && (
+                      <button
+                        type="button"
+                        onClick={() => void handleDeleteMessage(selectedMessage.id)}
+                        title="Remove from universe"
                         className="p-1.5 text-[#9aa6bc] hover:text-[#d46a6a] border border-[#bacce8]/15 hover:border-[#d46a6a]/45 transition-colors cursor-pointer"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
@@ -1072,9 +3059,289 @@ export function AstronymicView({
                     )}
                   </div>
                 </div>
+
+                {/* Precision 3D Spatial Controls when Move Mode is active */}
+                {isMovingSelected && (
+                  <div className="pt-2 border-t border-[#bacce8]/12 flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono text-[#9aa6bc]">
+                    <span className="tabular-nums">
+                      Position: X {selectedMessage.position[0].toFixed(1)} · Y{' '}
+                      {selectedMessage.position[1].toFixed(1)} · Z{' '}
+                      {selectedMessage.position[2].toFixed(1)}
+                    </span>
+                    <div className="flex flex-wrap items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => handleNudgePosition(-1.5, 0, 0)}
+                        className="px-2 py-0.5 border border-[#bacce8]/20 text-[#f0eee9] hover:border-[#7da8e6] cursor-pointer"
+                      >
+                        X−
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleNudgePosition(1.5, 0, 0)}
+                        className="px-2 py-0.5 border border-[#bacce8]/20 text-[#f0eee9] hover:border-[#7da8e6] cursor-pointer"
+                      >
+                        X+
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleNudgePosition(0, -1.5, 0)}
+                        className="px-2 py-0.5 border border-[#bacce8]/20 text-[#f0eee9] hover:border-[#7da8e6] cursor-pointer"
+                      >
+                        Y−
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleNudgePosition(0, 1.5, 0)}
+                        className="px-2 py-0.5 border border-[#bacce8]/20 text-[#f0eee9] hover:border-[#7da8e6] cursor-pointer"
+                      >
+                        Y+
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleNudgePosition(0, 0, -1.5)}
+                        className="px-2 py-0.5 border border-[#bacce8]/20 text-[#f0eee9] hover:border-[#7da8e6] cursor-pointer"
+                      >
+                        Z−
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleNudgePosition(0, 0, 1.5)}
+                        className="px-2 py-0.5 border border-[#bacce8]/20 text-[#f0eee9] hover:border-[#7da8e6] cursor-pointer"
+                      >
+                        Z+
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {/* Connected Celestial Bridges Bar */}
+                {selectedLinks.length > 0 && (
+                  <div className="pt-2 border-t border-[#bacce8]/12 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] font-mono text-[#9aa6bc]">
+                    <span>Bridges:</span>
+                    {selectedLinks.map((lnk) => {
+                      const otherId =
+                        lnk.sourceId === selectedMessage.id
+                          ? lnk.targetId
+                          : lnk.sourceId;
+                      const other = messages.find((m) => m.id === otherId);
+                      if (!other) return null;
+                      return (
+                        <span
+                          key={lnk.id}
+                          className="inline-flex items-center gap-1.5 text-[#c9d3e6]"
+                        >
+                          <button
+                            type="button"
+                            onClick={() => handleSelectMessage(other.id)}
+                            className="underline decoration-[#7da8e6]/40 hover:text-[#bfd8fb] cursor-pointer"
+                          >
+                            {other.title}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              toggleBridgeBetween(selectedMessage.id, other.id)
+                            }
+                            title={`Sever bridge to ${other.title}`}
+                            className="text-[#657087] hover:text-[#d46a6a] cursor-pointer"
+                          >
+                            <Unlink className="w-3 h-3" />
+                          </button>
+                        </span>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {/* Transparent Text Energy Reading Strip (on-demand) */}
+                {showEnergyPanel &&
+                  selectedEnergyReading &&
+                  selectedEnergyVisual && (
+                    <div className="pt-2.5 border-t border-[#bacce8]/12 flex flex-col gap-2 text-xs">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="inline-flex items-center gap-1.5 font-mono text-[11px] text-[#f0eee9]">
+                            <Activity className="w-3.5 h-3.5 text-[#7da8e6]" />
+                            <span>
+                              Text Energy · {selectedEnergyVisual.label}
+                            </span>
+                          </span>
+                          <span
+                            aria-hidden="true"
+                            className="text-[#657087] text-[11px]"
+                          >
+                            ·
+                          </span>
+                          <span className="text-[11px] text-[#8d99b0]">
+                            Interprets the written text only, never the author.
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-2 text-[11px] font-mono">
+                          <span className="text-[#8d99b0]">
+                            {selectedEnergyReading.source === 'gemini'
+                              ? 'Contextual nuance'
+                              : 'Linguistic reading'}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setShowEnergyPanel(false)}
+                            className="text-[#657087] hover:text-[#f0eee9] cursor-pointer"
+                          >
+                            Close
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+                        <div className="flex items-center gap-2 flex-1 min-w-[200px]">
+                          <span className="font-mono text-[10px] text-[#8d99b0] whitespace-nowrap">
+                            Gravitational
+                          </span>
+                          <div
+                            className="relative flex-1 h-1.5 bg-[#121a2d] border border-[#bacce8]/15"
+                            aria-label={`Energy ${selectedEnergyReading.energy.toFixed(2)} on a scale from -1 to +1`}
+                          >
+                            <div
+                              className="absolute top-0 bottom-0 left-1/2 w-px bg-[#bacce8]/25"
+                              aria-hidden="true"
+                            />
+                            <div
+                              className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-2.5 h-2.5 border border-[#05080f]"
+                              style={{
+                                left: `${((selectedEnergyReading.energy + 1) / 2) * 100}%`,
+                                backgroundColor:
+                                  selectedEnergyVisual.energyTintHex,
+                              }}
+                            />
+                          </div>
+                          <span className="font-mono text-[10px] text-[#8d99b0] whitespace-nowrap">
+                            Buoyant
+                          </span>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-3 text-[11px] font-mono tabular-nums text-[#c9d3e6]">
+                          <span>
+                            Energy{' '}
+                            {selectedEnergyReading.energy >= 0 ? '+' : ''}
+                            {selectedEnergyReading.energy.toFixed(2)}
+                          </span>
+                          <span>
+                            Certainty{' '}
+                            {Math.round(selectedEnergyReading.confidence * 100)}%
+                          </span>
+                          {selectedEnergyReading.valenceMix > 0.15 && (
+                            <span>
+                              Dual tension{' '}
+                              {Math.round(
+                                selectedEnergyReading.valenceMix * 100
+                              )}
+                              %
+                            </span>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                        <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5 text-[#9aa6bc] min-w-0">
+                          <span className="text-[#d5dfef]">
+                            {selectedEnergyReading.rationale}
+                          </span>
+                          {selectedEnergyReading.signals.length > 0 && (
+                            <span className="font-mono text-[10px] text-[#8d99b0]">
+                              ({selectedEnergyReading.signals.join(' · ')})
+                            </span>
+                          )}
+                        </div>
+
+                        {isSharedSynced &&
+                          selectedMessage.kind !== 'loose_glyph' && (
+                            <button
+                              type="button"
+                              disabled={isRefiningEnergy}
+                              onClick={() => void handleRefineEnergy()}
+                              className="px-2.5 py-1 text-[11px] font-medium bg-[#141d31] border border-[#bacce8]/22 text-[#d5dfef] hover:text-[#f0eee9] hover:border-[#7da8e6]/60 disabled:opacity-40 transition-colors cursor-pointer whitespace-nowrap"
+                            >
+                              {isRefiningEnergy
+                                ? 'Reading...'
+                                : selectedEnergyReading.source === 'gemini'
+                                  ? 'Re-read Nuance'
+                                  : 'Deepen Reading'}
+                            </button>
+                          )}
+                      </div>
+                    </div>
+                  )}
+
+                {/* Historical Event Ledger Strip (on-demand) */}
+                {showHistory && (
+                  <div className="pt-2 border-t border-[#bacce8]/12 flex flex-col gap-1.5 text-[11px] font-mono text-[#9aa6bc] max-h-28 overflow-y-auto">
+                    <div className="flex items-center justify-between text-[#c9d3e6]">
+                      <span>Composition Ledger</span>
+                      <button
+                        type="button"
+                        onClick={() => setShowHistory(false)}
+                        className="text-[#657087] hover:text-[#f0eee9] cursor-pointer"
+                      >
+                        Close
+                      </button>
+                    </div>
+                    {isLoadingHistory ? (
+                      <span className="text-[#657087]">Loading events...</span>
+                    ) : historyEvents.length === 0 ? (
+                      <span className="text-[#657087]">
+                        Origin constellation · no recorded edits yet.
+                      </span>
+                    ) : (
+                      historyEvents.slice(0, 8).map((ev) => (
+                        <div
+                          key={ev.id}
+                          className="flex items-center justify-between gap-2 text-[#8d99b0]"
+                        >
+                          <span className="capitalize text-[#c9d3e6]">
+                            {ev.eventType}
+                          </span>
+                          <span className="tabular-nums">
+                            {new Date(ev.occurredAt).toLocaleString()}
+                          </span>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                )}
+
+                {/* Abuse Safety Report Strip (on-demand) */}
+                {showReportForm && (
+                  <div className="pt-2 border-t border-[#bacce8]/12 flex flex-wrap items-center gap-2 text-xs">
+                    <input
+                      type="text"
+                      value={reportReason}
+                      onChange={(e) => setReportReason(e.target.value)}
+                      placeholder="Report abuse or illegal material (brief note)..."
+                      maxLength={240}
+                      className="flex-1 min-w-[200px] px-2.5 py-1 text-xs bg-[#0f1628] border border-[#bacce8]/22 text-[#f0eee9] placeholder:text-[#657087] focus:outline-none focus:border-[#d46a6a]"
+                    />
+                    <button
+                      type="button"
+                      disabled={isSubmittingReport || !reportReason.trim()}
+                      onClick={() => void handleSubmitReport()}
+                      className="px-2.5 py-1 text-xs font-medium bg-[#2a1720] border border-[#d46a6a]/45 text-[#f0d0d0] hover:bg-[#381d29] disabled:opacity-40 cursor-pointer"
+                    >
+                      Submit Report
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setShowReportForm(false)}
+                      className="px-2 py-1 text-xs text-[#8d99b0] hover:text-[#f0eee9] cursor-pointer"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                )}
               </div>
             )}
 
+            {/* COMPOSE MODE: Typing */}
             {mode === 'compose' && composePhase === 'typing' && (
               <div className="px-4 py-2.5 flex flex-wrap items-center justify-between gap-3">
                 <div className="flex flex-wrap items-center gap-2">
@@ -1147,6 +3414,7 @@ export function AstronymicView({
               </div>
             )}
 
+            {/* COMPOSE MODE: Casting & Placement */}
             {mode === 'compose' && composePhase === 'casting' && (
               <div className="px-4 py-3 flex flex-wrap items-center justify-between gap-3">
                 <div className="flex flex-wrap items-center gap-2.5 flex-1 min-w-[240px]">
@@ -1158,7 +3426,7 @@ export function AstronymicView({
                     onKeyDown={(e) => {
                       if (e.key === 'Enter') handleSaveComposition();
                     }}
-                    placeholder="Name this constellation..."
+                    placeholder="Name this composition..."
                     maxLength={40}
                     className="flex-1 min-w-[180px] px-3 py-1.5 text-xs font-display bg-[#0f1628] border border-[#bacce8]/25 text-[#f0eee9] placeholder:text-[#657087] focus:outline-none focus:border-[#7da8e6]"
                   />
@@ -1230,12 +3498,13 @@ export function AstronymicView({
         )}
       </div>
 
-      {/* Astronymic Alphabet Reference Modal */}
+      {/* Astronymic Alphabet Reference Modal (supports both live insert & loose glyph placement) */}
       {showAlphabet && (
         <AstronymicAlphabetDrawer
           runeStyle={runeStyle}
           canInsert={mode === 'compose' && composePhase === 'typing'}
           onInsertChar={(ch) => setComposeText((prev) => prev + ch)}
+          onPlaceLooseGlyph={handlePlaceLooseGlyph}
           onClose={() => setShowAlphabet(false)}
         />
       )}

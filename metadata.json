@@ -1,5 +1,6 @@
 {
   "name": "RuneGenerator",
   "description": "A procedural pixel-art rune and alphabet generator.",
-  "requestFramePermissions": []
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

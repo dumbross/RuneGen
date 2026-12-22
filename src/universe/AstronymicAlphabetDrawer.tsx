@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { X } from 'lucide-react';
+import { Sparkles, X } from 'lucide-react';
 import {
   ASTRONYMIC_CONSONANTS,
   ASTRONYMIC_GLYPHS,
@@ -53,6 +53,7 @@ interface AstronymicAlphabetDrawerProps {
   runeStyle: RuneStyle;
   canInsert: boolean;
   onInsertChar: (ch: string) => void;
+  onPlaceLooseGlyph?: (ch: string) => void;
   onClose: () => void;
 }
 
@@ -60,6 +61,7 @@ export function AstronymicAlphabetDrawer({
   runeStyle,
   canInsert,
   onInsertChar,
+  onPlaceLooseGlyph,
   onClose,
 }: AstronymicAlphabetDrawerProps) {
   const [selected, setSelected] = useState('A');
@@ -117,17 +119,33 @@ export function AstronymicAlphabetDrawer({
 
         {/* Body */}
         <div className="p-6 overflow-y-auto flex flex-col gap-5">
-          <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-mono text-[#9aa6bc]">
+          <div className="flex flex-wrap items-center justify-between gap-3 text-xs font-mono text-[#9aa6bc]">
             <span>
               Selected: <strong className="text-[#f0eee9]">{selected}</strong> (
               {selectedDef?.category}
               {selectedDef?.note ? ` · ${selectedDef.note}` : ''})
             </span>
-            <span>
-              {canInsert
-                ? 'Click any letter to append to your active message'
-                : 'Start writing to insert glyphs directly into space'}
-            </span>
+
+            <div className="flex items-center gap-3">
+              <span>
+                {canInsert
+                  ? 'Click any letter to append to your active message'
+                  : 'Select a letter to inspect or cast it solo into space'}
+              </span>
+              {!canInsert && onPlaceLooseGlyph && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onPlaceLooseGlyph(selected);
+                    onClose();
+                  }}
+                  className="px-3 py-1.5 font-sans font-semibold bg-[#7da8e6] text-[#05080f] hover:bg-[#97bdf0] transition-colors cursor-pointer whitespace-nowrap inline-flex items-center gap-1.5"
+                >
+                  <Sparkles className="w-3.5 h-3.5" />
+                  Place &ldquo;{selected}&rdquo; in Universe
+                </button>
+              )}
+            </div>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-[215px_minmax(0,1fr)] gap-5 items-start">

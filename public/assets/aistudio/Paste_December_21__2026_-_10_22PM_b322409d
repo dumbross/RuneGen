@@ -1,0 +1,1020 @@
+# RUNEGENERATOR
+## Master Implementation Brief: A Living Celestial Contemporary Experiential Art Project
+
+**Project:** RuneGenerator  
+**Primary experience:** Astronymic  
+**Implementation environment:** Existing GitHub repository, developed through Google AI Studio  
+**Approach:** Multistage, incremental implementation  
+**Creative direction:** Participatory art, emergent behaviour, shared authorship, celestial physics and collective expression.
+
+---
+
+# 1. THE VISION
+
+We are transforming RuneGenerator from a conventional language-generation application into a collection of persistent, shared, participatory art environments.
+
+Each language has its own independent world, its own aesthetic identity, its own interactions and its own creative possibilities.
+
+These are not conventional productivity tools, social networks, galleries or dashboards.
+
+They are living artworks.
+
+Visitors enter these environments and become participants in an artwork that evolves through collective activity. They can create, arrange, manipulate, combine, discover and transform contributions from other visitors.
+
+The environment should not prescribe what the artwork must become.
+
+The community should have meaningful creative agency.
+
+The software provides the underlying language systems, environmental rules and physical behaviours. The resulting artwork emerges from the interaction of those systems and the people participating in them.
+
+## The central artistic proposition
+
+**A universe created through language, shaped by human expression and governed by emergent physical laws.**
+
+Astronymic is the first environment in which we will implement this vision in full.
+
+It should feel like entering a living universe rather than opening an application.
+
+---
+
+# 2. NON-NEGOTIABLE CREATIVE PRINCIPLES
+
+These principles must guide every architectural, visual and interaction decision.
+
+### 2.1 Collective authorship
+
+Every visitor is a potential contributor.
+
+Visitors should be able to:
+- Create new Astronymic compositions.
+- Place individual glyphs into the environment.
+- Arrange glyphs into words, phrases and messages.
+- Manipulate their own creations.
+- Interact with existing public creations.
+- Combine or connect compositions.
+- Observe the effects of celestial entities.
+- Return later to discover how the environment has changed.
+
+Do not introduce an approval workflow for ordinary creative contributions.
+
+Do not make popularity, likes, votes or follower counts the primary measure of artistic value.
+
+### 2.2 Organic evolution
+
+The universe should change over time.
+
+It should contain:
+- Newly created constellations.
+- Old and dormant constellations.
+- Interacting compositions.
+- Loose glyphs.
+- Celestial entities.
+- Areas of high and low activity.
+- Evidence of previous interactions and transformations.
+
+The world should have a history.
+
+### 2.3 Creative freedom
+
+Do not automatically tidy, curate, rank or aesthetically correct user contributions.
+
+Strange, chaotic, incomplete, unconventional and experimental creations are legitimate contributions.
+
+The system should provide physical rules, not artistic judgement.
+
+### 2.4 Emergent behaviour
+
+The final artwork should not be entirely predictable to its creators or developers.
+
+Celestial interactions, sentiment-derived energies, movement and constellation lifecycles should combine to produce unexpected results.
+
+### 2.5 The artwork must remain accessible
+
+A visitor should be able to enter and explore without creating an account.
+
+Anonymous participation should be supported where technically practical.
+
+Accounts may provide additional capabilities such as recovering creations, identifying personal contributions and managing ownership.
+
+Do not make registration a prerequisite for experiencing the artwork.
+
+---
+
+# 3. THE FOUR WORLDS
+
+The overall RuneGenerator platform will eventually contain four independent participatory environments.
+
+1. **Rune Pool — The Ancient World:** An evolving civilisation of inscriptions, symbols and collective compositions.
+2. **WillowScript — The Living Grove:** An organic, interconnected environment in which language grows and intertwines.
+3. **Astronymic — The Celestial Universe:** A universe of stars, constellations, energy, attraction, repulsion and celestial events.
+4. **Classic Alphabet — The Typographic World:** An evolving exhibition of letterforms, compositions and typographic experiments.
+
+Each world must have its own visual identity and interaction model.
+
+Do not force all four worlds into the same visual template.
+
+The underlying infrastructure may be shared, but the artistic experiences should remain independent.
+
+**Implementation priority: Astronymic first.**
+
+Do not prematurely implement the other three worlds. Establish reusable infrastructure that will support them later.
+
+---
+
+# 4. ASTRONYMIC: THE LIVING UNIVERSE
+
+## 4.1 The initial experience
+
+When a visitor opens Astronymic, they should immediately enter the universe.
+
+There should be no conventional dashboard, empty editor or landing page dominated by application controls.
+
+They should see:
+- A vast celestial environment.
+- Existing constellations created by other visitors.
+- Individual glyphs and incomplete compositions.
+- Areas of varying density and activity.
+- Celestial phenomena.
+- Evidence that the universe is alive.
+
+The camera should allow exploration through a spatial environment.
+
+The visual experience should be cinematic and atmospheric, with meaningful depth and scale.
+
+At a distance, the universe should feel immense.
+
+As the visitor approaches a constellation, its individual glyphs and composition become legible.
+
+The visitor should be able to move between three broad levels:
+
+**Level 1 — The Universe**
+
+The overall shared environment, showing the distribution of celestial activity, constellations and significant phenomena.
+
+**Level 2 — Constellations**
+
+Individual compositions, their component glyphs, connections, histories and physical states.
+
+**Level 3 — Individual Glyphs**
+
+The actual Astronymic characters, their geometry, relationships and editable properties.
+
+The camera should move naturally between these levels.
+
+## 4.2 Existing language engine
+
+The current repository already contains an Astronymic language implementation.
+
+Important existing components include:
+- `src/astronymic.ts`
+- `ASTRONYMIC_GLYPHS`
+- `ASTRONYMIC_VOWELS`
+- `ASTRONYMIC_CONSONANTS`
+- `buildConstellation()`
+- Existing Canvas renderers.
+- Existing SVG and PNG exports.
+- Existing font export functionality.
+
+These are valuable existing assets.
+
+Do not replace the existing language engine with arbitrary decorative geometry.
+
+Do not invent random star patterns and represent them as Astronymic characters.
+
+Every generated glyph must retain its relationship to the existing language definitions.
+
+The visual representation can be transformed into a celestial aesthetic, but its underlying character identity must remain intact.
+
+Preserve existing exports and language functionality.
+
+---
+
+# 5. THE SIGNATURE CREATIVE INTERACTION
+
+A visitor should be able to compose something directly inside the universe.
+
+The composition experience should be integrated into the environment, not presented as a disconnected conventional editor.
+
+### Live composition
+
+When someone starts typing:
+
+1. Their human-readable text appears as a subtle overlay in the celestial environment.
+2. The corresponding Astronymic glyph begins to materialise.
+3. Stars ignite to form the character.
+4. Connections draw between the appropriate points.
+5. The completed glyph becomes part of the developing constellation.
+6. Additional characters extend the composition.
+7. Backspacing reverses the process gracefully.
+
+When the visitor finishes:
+- The human-readable overlay gradually fades.
+- The Astronymic composition remains.
+- The camera can pull back to reveal the completed creation.
+- The visitor can position, adjust and publish it into the shared universe.
+
+The creation should feel like bringing a celestial object into existence.
+
+The visitor should be able to edit and reposition their composition after creation.
+
+Support spaces, punctuation and multiple words through appropriate layout and metadata. Do not assume the existing glyph builder already handles complete sentences.
+
+---
+
+# 6. CELESTIAL PHYSICS: THE LIVING ECOSYSTEM
+
+This is the defining experimental feature of Astronymic.
+
+We want to introduce a system of physical behaviours that influence the lifespan, movement and transformation of constellations.
+
+The physics should not simply be visual effects.
+
+They should influence the actual state and evolution of the shared artwork.
+
+The system should feel like a natural ecosystem whose rules can be discovered through participation.
+
+## 6.1 Emotional energy
+
+Each published composition can receive an inferred energy value derived from the sentiment of its text.
+
+The initial model should consider:
+- Positive sentiment.
+- Negative sentiment.
+- Neutral sentiment.
+- Mixed sentiment.
+- Ambiguous or uncertain sentiment.
+
+Sentiment should be represented as a continuous value rather than only a positive/negative classification.
+
+For example, a composition might have:
+- Positive energy: +0.8
+- Neutral energy: 0.0
+- Negative energy: -0.7
+
+These are illustrative values, not mandatory thresholds.
+
+The sentiment model should also provide a confidence estimate.
+
+Do not assume every sentence has an obvious emotional meaning.
+
+Sarcasm, ambiguity, short text and unusual language should be treated carefully.
+
+### Important distinction
+
+This is an artistic interpretation of written material, not an assessment of the person who wrote it.
+
+Do not infer users' mental health, personalities or psychological states.
+
+Do not create permanent emotional profiles of contributors.
+
+The energy belongs to the composition, not its author.
+
+A composition's energy may change if its text changes.
+
+Visitors should be able to understand that the system interprets text and influences the artwork accordingly.
+
+## 6.2 Energy as a physical property
+
+Sentiment-derived energy should influence the physical behaviour of compositions.
+
+Potential behaviours include:
+- Attraction.
+- Repulsion.
+- Orbital movement.
+- Clustering.
+- Dispersion.
+- Structural modification.
+- Decay.
+- Transformation.
+
+Positive and negative energy should not be treated as a simplistic good-versus-evil system.
+
+Both should have interesting and potentially beautiful consequences.
+
+Neutrality should also have a meaningful place in the ecosystem.
+
+The physical rules should be discoverable through observation and experimentation.
+
+## 6.3 White holes
+
+White holes should represent a generative celestial phenomenon.
+
+Potential behaviours:
+- Emit new energy.
+- Repel nearby compositions.
+- Push loose glyphs into new arrangements.
+- Accelerate constellation formation.
+- Redistribute energy through the environment.
+- Produce new celestial structures.
+
+They should feel like sources of creation, expansion and release.
+
+Their appearance should be distinctive, spectacular and rare enough to feel significant.
+
+## 6.4 Black holes
+
+Black holes should represent consumption, compression and transformation.
+
+Potential behaviours:
+- Attract nearby compositions.
+- Distort constellation geometry.
+- Pull individual glyphs from their original arrangements.
+- Compress multiple compositions into a smaller region.
+- Consume eligible compositions.
+- Transform material into something new.
+- Leave behind remnants or other celestial phenomena.
+
+A black hole should not simply delete content.
+
+Its influence should be visible and meaningful.
+
+A composition might gradually deform as it approaches the event horizon. Glyphs could become distorted, connections could stretch and the overall structure could become unstable.
+
+Consumption should be treated as an artistic event.
+
+Where practical, retain historical records so that the universe has a recoverable history even when a creation is consumed.
+
+## 6.5 Interaction between celestial entities
+
+White holes and black holes should be capable of influencing each other.
+
+Potential phenomena include:
+- Energy exchanges.
+- Orbital systems.
+- Competing gravitational fields.
+- Unstable regions.
+- Expanding and contracting zones.
+- Formation of new celestial structures.
+
+Do not assume every possible behaviour needs to be implemented immediately.
+
+Begin with a small number of understandable physical rules and build complexity gradually.
+
+---
+
+# 7. CONSTELLATION LIFECYCLES
+
+Every composition should have a lifecycle.
+
+The lifecycle should be influenced by its creation, activity, energy and interaction with the environment.
+
+Possible states:
+
+**Newly formed**
+
+A recently published composition. It may still be visually settling into its position.
+
+**Active**
+
+A composition that is being interacted with or is influencing nearby objects.
+
+**Stable**
+
+A composition that has become established within the universe.
+
+**Dormant**
+
+A composition that has received little interaction or has entered a quieter state.
+
+**Unstable**
+
+A composition undergoing significant physical influence.
+
+**Transforming**
+
+A composition changing its structure or relationship with other objects.
+
+**Consumed**
+
+A composition that has been consumed by a celestial entity, with an appropriate historical record.
+
+These states should not become rigid user-facing labels or gamification mechanics.
+
+They are primarily properties of the simulation.
+
+A composition should not disappear merely because its creator has left or because it has not received enough engagement.
+
+Inactivity and physical decay are different concepts.
+
+The lifecycle should produce interesting long-term evolution without making the universe feel disposable.
+
+---
+
+# 8. THE PHYSICS MODEL
+
+Implement a coherent and tunable simulation.
+
+Do not begin by building an unnecessarily complicated astrophysics engine.
+
+The initial model can use simplified gravitational forces, energy fields and deterministic simulation rules.
+
+Consider:
+- Position.
+- Velocity.
+- Mass or influence.
+- Energy.
+- Attraction and repulsion.
+- Distance.
+- Entity radius.
+- Event horizon.
+- Decay or transformation rates.
+- Interaction history.
+
+A simplified force model is acceptable if it produces convincing emergent behaviour.
+
+The simulation should be:
+- Stable.
+- Predictable at the implementation level.
+- Visually convincing.
+- Efficient at scale.
+- Tunable through configuration.
+- Independent of rendering frame rate.
+
+Separate the simulation from the visual rendering layer.
+
+The same underlying state should produce consistent behaviour regardless of whether the visitor is viewing the entire universe or an individual constellation.
+
+Avoid making the browser's rendering frame rate the source of truth for persistent physics.
+
+For a shared environment, establish an authoritative simulation approach.
+
+Investigate server-side simulation, scheduled simulation updates or another appropriate architecture.
+
+Do not allow every visitor's browser to independently overwrite the shared universe with conflicting physics results.
+
+---
+
+# 9. SHARED WORLD AND MULTIPLAYER ARCHITECTURE
+
+The current repository uses local browser persistence.
+
+This is insufficient for a persistent, shared, real-time artwork.
+
+The new architecture must support:
+- Shared public compositions.
+- Persistent glyph arrangements.
+- Real-time updates.
+- Anonymous visitors.
+- Optional accounts.
+- Multiple visitors interacting simultaneously.
+- Ownership and attribution.
+- Creation history.
+- Editing and deletion.
+- Simulation state.
+- Celestial events.
+- Recovery and backups.
+
+Evaluate an appropriate backend architecture.
+
+Consider Firebase/Firestore, Supabase or another suitable service.
+
+Do not introduce a backend without first documenting the reasoning, trade-offs and operational implications.
+
+The chosen system should support the project's long-term needs without unnecessary complexity.
+
+### Shared interaction
+
+Visitors should see other people's changes without refreshing the page.
+
+If two visitors interact with the same composition:
+- Their changes should be reconciled.
+- The environment should not lose valid contributions.
+- Conflicting changes should be handled consistently.
+- The visual result should remain coherent.
+
+Consider a system of temporary interaction locks, optimistic updates or collaborative state reconciliation where appropriate.
+
+Do not assume that every object needs exclusive ownership.
+
+The artwork is collective.
+
+### Attribution
+
+Provide subtle, optional attribution.
+
+Visitors may be able to identify their own contributions, but the artwork should not become a social network.
+
+Avoid prominent profiles, follower systems, likes and popularity rankings.
+
+---
+
+# 10. UNMODERATED CREATIVE FREEDOM
+
+The project deliberately embraces unmoderated creative expression.
+
+Do not implement aesthetic moderation, editorial approval or automated removal because a contribution is unusual, offensive in an artistic sense, unconventional or visually disruptive.
+
+The system should not impose a preferred artistic outcome.
+
+However, distinguish creative freedom from technical abuse.
+
+Implement sensible protections against:
+- Automated spam.
+- Request flooding.
+- Malicious scripts.
+- Database abuse.
+- Deliberate infrastructure attacks.
+- Exploitation of shared editing.
+
+Provide appropriate reporting, blocking and recovery mechanisms for genuine abuse or illegal material.
+
+These safeguards should protect the ability to participate without becoming a mechanism for controlling artistic expression.
+
+Do not allow a malicious visitor to destroy the entire shared environment or make the service unavailable to everyone.
+
+---
+
+# 11. VISUAL AND INTERACTION DIRECTION
+
+The experience should feel like a contemporary digital art installation.
+
+Avoid generic SaaS design.
+
+Avoid conventional dashboard layouts.
+
+Avoid excessive cards, badges, panels, gradients and interface clutter.
+
+Use:
+- Deep spatial backgrounds.
+- Carefully controlled light.
+- Subtle atmospheric effects.
+- Strong visual hierarchy.
+- Cinematic camera movement.
+- Spatial depth.
+- Scale and perspective.
+- Restrained typography.
+- Minimal contextual controls.
+
+Interface elements should feel like instruments belonging to the universe.
+
+Controls should appear when needed and recede when not needed.
+
+The celestial environment must remain the primary visual experience.
+
+The visitor should feel as though they are exploring an artwork, not operating a complex piece of software.
+
+## 11.1 Technology
+
+Evaluate Three.js and React Three Fiber for the 3D environment.
+
+The rendering system should be separated from:
+- Language logic.
+- Persistent data.
+- Sentiment analysis.
+- Physics simulation.
+- Collaboration.
+- Lifecycle management.
+
+Do not tightly couple the existing Astronymic language engine to the 3D renderer.
+
+Provide a graceful fallback for devices that cannot run the full 3D experience.
+
+Mobile interaction must be designed deliberately, not treated as a scaled-down desktop interface.
+
+---
+
+# 12. IMPLEMENTATION ROADMAP
+
+Implement the project in the following stages.
+
+**IMPORTANT: Work on one stage at a time. Do not attempt the entire project in one implementation pass.**
+
+Before each stage:
+1. Inspect the existing code.
+2. Identify relevant components and dependencies.
+3. Explain the implementation approach.
+4. Identify risks to existing functionality.
+5. Propose the files that will be changed.
+
+After each stage:
+1. Run TypeScript checks.
+2. Run the production build.
+3. Run available tests.
+4. Test the actual user experience.
+5. Report completed functionality.
+6. Identify outstanding issues.
+7. Wait for approval before proceeding.
+
+Do not silently skip acceptance criteria.
+
+---
+
+## STAGE 0 — REPOSITORY AUDIT AND ARCHITECTURE
+
+Objective: Understand the existing application before changing it.
+
+Inspect:
+- Project structure.
+- Existing routes and views.
+- Astronymic implementation.
+- Existing language definitions.
+- Existing composition generation.
+- Existing exports.
+- Current local persistence.
+- Shared application state.
+- Dependencies.
+- Build and test setup.
+
+Produce:
+1. Architecture overview.
+2. Existing functionality inventory.
+3. Dependency assessment.
+4. Proposed application architecture.
+5. Backend options and recommendation.
+6. Simulation architecture.
+7. Data model proposal.
+8. Staged implementation plan.
+9. Risks and migration strategy.
+
+Do not make major code changes during this stage.
+
+### Acceptance criteria
+
+The existing functionality is understood and documented.
+
+The proposed architecture demonstrates how the new shared environment can be introduced without destroying the existing language engines.
+
+Wait for approval.
+
+---
+
+## STAGE 1 — THE CELESTIAL EXPERIENCE
+
+Objective: Transform Astronymic into an immersive spatial environment.
+
+Implement:
+- The universe as the initial Astronymic experience.
+- A 3D celestial environment.
+- Camera navigation and spatial exploration.
+- Three levels of visual hierarchy.
+- Existing constellations represented using actual Astronymic glyphs.
+- A basic composition interface.
+- A visual transition between exploring and composing.
+- Responsive behaviour.
+- A fallback for unsupported rendering environments.
+
+Initially, the universe may use locally generated demonstration data.
+
+Do not implement shared backend functionality or complex physics yet.
+
+### Acceptance criteria
+
+A visitor can:
+- Open Astronymic and enter the universe.
+- Navigate the environment.
+- Explore existing demonstration constellations.
+- Zoom into individual compositions.
+- Identify the underlying Astronymic characters.
+- Start creating a new composition.
+
+The experience should already feel like entering a contemporary digital artwork.
+
+Wait for approval.
+
+---
+
+## STAGE 2 — LIVE ASTRONYMIC COMPOSITION
+
+Objective: Make creating language feel like creating celestial matter.
+
+Implement:
+- Live text input.
+- Character-by-character glyph materialisation.
+- Animated star formation.
+- Connection drawing.
+- Character spacing and word layout.
+- Backspace reversal.
+- Completion animation.
+- Camera transition.
+- Composition positioning.
+- Save, edit and delete locally.
+
+Preserve existing language semantics and export functionality.
+
+### Acceptance criteria
+
+A visitor can type a sentence and watch the corresponding Astronymic glyphs form in real time.
+
+The finished composition should remain visually meaningful when the original text overlay disappears.
+
+Wait for approval.
+
+---
+
+## STAGE 3 — THE SHARED UNIVERSE
+
+Objective: Turn the local experience into a persistent collective artwork.
+
+Implement the selected backend and shared data model.
+
+Create persistent records for:
+- Visitors and optional accounts.
+- Compositions.
+- Individual glyphs.
+- Glyph arrangements.
+- Spatial positions.
+- Energy properties.
+- Lifecycle state.
+- Interaction history.
+- Celestial entities.
+- Simulation events.
+
+Implement:
+- Anonymous participation.
+- Optional authenticated accounts.
+- Publishing compositions.
+- Shared viewing.
+- Real-time updates.
+- Editing and deletion.
+- Attribution.
+- Conflict handling.
+- Persistence and recovery.
+
+A visitor should see changes made by others without refreshing.
+
+### Acceptance criteria
+
+Two or more independent visitors can access the same universe and see the same shared artwork.
+
+A composition created by one visitor becomes visible to others and persists after its creator leaves.
+
+Wait for approval.
+
+---
+
+## STAGE 4 — SENTIMENT AND ENERGY
+
+Objective: Introduce the emotional energy system.
+
+Implement a sentiment analysis layer that evaluates the text associated with a composition.
+
+Support:
+- Positive sentiment.
+- Negative sentiment.
+- Neutral sentiment.
+- Mixed sentiment.
+- Confidence.
+- Uncertain results.
+
+Translate sentiment into a continuous energy property.
+
+Create visual representations of energy:
+- Intensity.
+- Colour.
+- Luminosity.
+- Particle behaviour.
+- Subtle spatial influence.
+
+Make the energy model configurable.
+
+Keep sentiment analysis separate from the visual renderer and physics engine.
+
+Provide a transparent explanation of the artistic interpretation.
+
+Do not use sentiment as a judgement of the author.
+
+### Acceptance criteria
+
+A visitor can publish compositions with different textual sentiments and observe meaningful differences in their energy representation.
+
+The system handles ambiguous or uncertain text without inventing confidence.
+
+Wait for approval.
+
+---
+
+## STAGE 5 — CELESTIAL PHYSICS
+
+Objective: Introduce the physical laws of the universe.
+
+Implement an initial simulation model supporting:
+- Attraction.
+- Repulsion.
+- Orbital movement.
+- Energy interaction.
+- Spatial distortion.
+- Clustering.
+- Dispersion.
+
+Introduce:
+- White holes.
+- Black holes.
+- Influence fields.
+- Event horizons.
+- Composition movement.
+- Visual transformations.
+
+Make the simulation tunable.
+
+Use deterministic or server-authoritative state updates where appropriate.
+
+Do not make the browser's animation loop responsible for persistent shared physics.
+
+### Acceptance criteria
+
+Compositions respond visibly and consistently to energy and nearby celestial entities.
+
+White holes and black holes have recognisably different behaviours.
+
+The universe exhibits emergent movement without becoming visually unstable or computationally unmanageable.
+
+Wait for approval.
+
+---
+
+## STAGE 6 — CONSTELLATION LIFECYCLES
+
+Objective: Give compositions a meaningful lifespan.
+
+Implement:
+- Formation.
+- Activity.
+- Stability.
+- Dormancy.
+- Instability.
+- Transformation.
+- Consumption.
+
+Introduce time-dependent changes.
+
+Allow celestial physics to influence these states.
+
+Create a system of historical records and recoverable states.
+
+Consumption should feel like a significant event, not accidental data loss.
+
+Test how the universe behaves over extended periods, including when no visitors are online.
+
+### Acceptance criteria
+
+The universe changes over time.
+
+Old compositions can become dormant, transform or interact with celestial entities.
+
+The system retains meaningful historical information.
+
+The universe remains coherent after periods of inactivity.
+
+Wait for approval.
+
+---
+
+## STAGE 7 — COLLECTIVE EMERGENT ART
+
+Objective: Expand the experience beyond individual compositions.
+
+Explore:
+- Multiple compositions interacting.
+- Large-scale constellation clusters.
+- Energy networks.
+- Celestial events.
+- Formation of new structures.
+- Interactions between black holes and white holes.
+- Regions of high activity.
+- Unexpected collective compositions.
+
+Introduce more complex behaviour only where it creates meaningful artistic outcomes.
+
+Do not turn the universe into a gamified progression system.
+
+The artwork should remain unpredictable.
+
+### Acceptance criteria
+
+The universe begins to develop structures and events that emerge from the interaction of multiple visitors and physical systems.
+
+The resulting artwork should be more than the sum of its individual compositions.
+
+Wait for approval.
+
+---
+
+## STAGE 8 — EXPANSION TO THE OTHER WORLDS
+
+Objective: Extend the shared-artwork architecture to the remaining RuneGenerator languages.
+
+Do not simply copy Astronymic.
+
+Design distinct environments:
+
+- Rune Pool: A collective ancient civilisation of inscriptions and symbols.
+- WillowScript: An organic, evolving environment of interconnected language.
+- Classic Alphabet: A participatory typographic exhibition.
+
+Each environment should have:
+- Independent visual identity.
+- Distinct interaction rules.
+- Its own contribution types.
+- Persistent shared state.
+- Its own artistic behaviour.
+
+Reuse the shared infrastructure where appropriate.
+
+### Acceptance criteria
+
+Each language opens into a distinct shared artistic environment.
+
+The worlds feel like parts of the same larger creative project without looking or behaving identically.
+
+Wait for approval.
+
+---
+
+# 13. TECHNICAL QUALITY REQUIREMENTS
+
+Throughout all stages:
+
+- Preserve the existing Astronymic language engine.
+- Preserve existing export functionality.
+- Preserve existing language definitions.
+- Avoid unnecessary rewrites.
+- Maintain TypeScript correctness.
+- Keep modules appropriately separated.
+- Avoid monolithic React components.
+- Avoid coupling rendering to simulation.
+- Avoid coupling sentiment analysis to rendering.
+- Keep persistent data models versioned.
+- Design for multiple concurrent visitors.
+- Implement appropriate performance limits.
+- Support desktop and mobile.
+- Include error handling.
+- Provide graceful fallback behaviour.
+- Keep the application deployable.
+
+Do not sacrifice the reliability of the underlying language system for visual effects.
+
+Do not introduce complex infrastructure before it is required.
+
+---
+
+# 14. PERFORMANCE AND SCALE
+
+The universe may eventually contain thousands or tens of thousands of contributions.
+
+Design with that possibility in mind.
+
+Consider:
+- Spatial partitioning.
+- Visibility culling.
+- Level of detail.
+- Instanced rendering.
+- Lazy loading.
+- Efficient real-time subscriptions.
+- Simulation batching.
+- Server-side updates.
+- Historical data retention.
+- Archiving and recovery.
+
+Do not attempt to render every object at full detail simultaneously.
+
+The universe should reveal detail as visitors explore it.
+
+The visual experience should remain responsive on ordinary consumer hardware.
+
+---
+
+# 15. WHAT SUCCESS LOOKS LIKE
+
+The finished Astronymic experience should feel like a place that already existed before the visitor arrived and will continue evolving after they leave.
+
+Someone might visit and simply explore.
+
+Someone else might add a single glyph.
+
+Another person might create a long, beautiful composition.
+
+Someone might discover a black hole consuming an old constellation.
+
+Another might witness a new celestial structure forming.
+
+A visitor might return weeks later to discover that the universe has changed dramatically.
+
+The artwork should never feel finished.
+
+It should never feel entirely controlled by its creators.
+
+It should belong to the people who participate in it.
+
+---
+
+# 16. FINAL INSTRUCTION TO GOOGLE AI STUDIO
+
+You are not being asked to produce a conventional application redesign.
+
+You are helping to create a persistent, shared, evolving digital artwork whose medium is language and whose environment is governed by emergent physical behaviour.
+
+Treat the artistic vision as a core architectural requirement, not a visual layer added after the software has been built.
+
+Begin with STAGE 0 only.
+
+Inspect the actual repository before making assumptions.
+
+Do not start implementation until you have presented the architecture audit and proposed implementation plan.
+
+Do not advance to the next stage without approval.
+
+Preserve the existing language functionality and treat the new shared universe as an evolution of the project, not an excuse to discard what already works.
+
+**The objective is not to build a tool that generates constellations.**
+
+**The objective is to build a universe that people collectively create, inhabit and transform.**

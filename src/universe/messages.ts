@@ -1,21 +1,61 @@
 import { ConstellationLayoutMode } from '../astronymic';
+import {
+  analyzeTextEnergyDeterministic,
+  type EnergySource,
+  type SentimentClass,
+} from './sentimentEnergy';
 
 export type StarAccent = 'celestial' | 'ice' | 'violet' | 'amber';
 export type ClusterId = 'navigator' | 'lore' | 'ciphers' | 'personal';
+export type CompositionKind = 'constellation' | 'loose_glyph';
+export type LinkKind = 'bridge' | 'orbit';
+
+export interface GlyphOverride {
+  offset?: [number, number, number];
+  scale?: number;
+  accent?: StarAccent;
+}
 
 export interface UniverseMessage {
   id: string;
   title: string;
   text: string;
+  kind?: CompositionKind;
   cluster: ClusterId;
   layoutMode: ConstellationLayoutMode;
   seedOffset: number;
   position: [number, number, number];
   createdAt: number;
+  updatedAt?: number;
   isUserCreated: boolean;
   accent: StarAccent;
   discovered: boolean;
   authorNote?: string;
+  authorVisitorId?: string | null;
+  authorAlias?: string | null;
+  glyphOverrides?: Record<number, GlyphOverride>;
+  energy?: number;
+  energyConfidence?: number;
+  valenceMix?: number;
+  sentimentClass?: SentimentClass;
+  energyRationale?: string;
+  energySignals?: string[];
+  energySource?: EnergySource;
+  velocity?: [number, number, number];
+  mass?: number;
+  distortion?: number;
+  lifecycleState?: string;
+  version?: number;
+  editLockVisitorId?: string | null;
+  editLockExpiresAt?: number | null;
+}
+
+export interface UniverseLink {
+  id: string;
+  sourceId: string;
+  targetId: string;
+  kind: LinkKind;
+  createdAt: number;
 }
 
 export interface ClusterMeta {
@@ -107,7 +147,7 @@ export const UNIVERSE_CLUSTERS: ClusterMeta[] = [
   {
     id: 'ciphers',
     name: 'Quiet Belt',
-    subtitle: 'Sealed names and coded campaign signets',
+    subtitle: 'Sealed names, loose glyphs, and coded signets',
     center: [2, -10, -8],
     cameraOffset: [2, -8, 18],
     tint: '#a8d8f0',
@@ -115,7 +155,7 @@ export const UNIVERSE_CLUSTERS: ClusterMeta[] = [
   {
     id: 'personal',
     name: 'Your Observatory',
-    subtitle: 'Constellations written and left among the stars',
+    subtitle: 'Constellations and glyphs left among the stars',
     center: [-2, 12, 4],
     cameraOffset: [-2, 13, 28],
     tint: '#d9c298',
@@ -123,13 +163,16 @@ export const UNIVERSE_CLUSTERS: ClusterMeta[] = [
 ];
 
 const MESSAGES_STORAGE_KEY = 'astronymic-universe-messages-v1';
+const LINKS_STORAGE_KEY = 'astronymic-universe-links-v1';
 const SETTINGS_STORAGE_KEY = 'astronymic-universe-settings-v1';
+const LOCAL_MIGRATED_STORAGE_KEY = 'astronymic-local-migrated-v1';
 
 const SEEDED_MESSAGES: UniverseMessage[] = [
   {
     id: 'seed-shark',
     title: 'First Fork',
     text: 'SHARK',
+    kind: 'constellation',
     cluster: 'navigator',
     layoutMode: 'branching',
     seedOffset: 0,
@@ -143,7 +186,8 @@ const SEEDED_MESSAGES: UniverseMessage[] = [
   {
     id: 'seed-orion-lyra',
     title: 'Twin Watchers',
-    text: 'ORION LYRA',
+    text: 'ORION, LYRA.',
+    kind: 'constellation',
     cluster: 'navigator',
     layoutMode: 'branching',
     seedOffset: 2,
@@ -158,6 +202,7 @@ const SEEDED_MESSAGES: UniverseMessage[] = [
     id: 'seed-north-wind',
     title: 'Bearing Zero',
     text: 'NORTH WIND',
+    kind: 'constellation',
     cluster: 'navigator',
     layoutMode: 'chain',
     seedOffset: 1,
@@ -169,9 +214,25 @@ const SEEDED_MESSAGES: UniverseMessage[] = [
     authorNote: 'A chain-formed directional marker.',
   },
   {
+    id: 'seed-loose-p',
+    title: 'Lone Peak (P)',
+    text: 'P',
+    kind: 'loose_glyph',
+    cluster: 'navigator',
+    layoutMode: 'linear',
+    seedOffset: 0,
+    position: [-12.5, 8.2, -5.5],
+    createdAt: 1735200000000,
+    isUserCreated: false,
+    accent: 'ice',
+    discovered: false,
+    authorNote: 'An unattached Astronymic glyph drifting near the meridian.',
+  },
+  {
     id: 'seed-starlight',
     title: 'Astral Canticle',
-    text: 'STARLIGHT',
+    text: 'STARLIGHT. WE REMAIN.',
+    kind: 'constellation',
     cluster: 'lore',
     layoutMode: 'branching',
     seedOffset: 3,
@@ -180,12 +241,13 @@ const SEEDED_MESSAGES: UniverseMessage[] = [
     isUserCreated: false,
     accent: 'violet',
     discovered: false,
-    authorNote: 'Inscribed along the violet rim of the Outer Archive.',
+    authorNote: 'Two-sentence verse inscribed along the violet rim.',
   },
   {
     id: 'seed-solstice',
     title: 'Long Night',
     text: 'SOLSTICE',
+    kind: 'constellation',
     cluster: 'lore',
     layoutMode: 'branching',
     seedOffset: 0,
@@ -200,6 +262,7 @@ const SEEDED_MESSAGES: UniverseMessage[] = [
     id: 'seed-eclipse',
     title: 'Umbra Signet',
     text: 'ECLIPSE',
+    kind: 'constellation',
     cluster: 'ciphers',
     layoutMode: 'branching',
     seedOffset: 4,
@@ -211,9 +274,25 @@ const SEEDED_MESSAGES: UniverseMessage[] = [
     authorNote: 'Sealed cipher resting in the Quiet Belt.',
   },
   {
+    id: 'seed-loose-h',
+    title: 'Trapezoid Drift (H)',
+    text: 'H',
+    kind: 'loose_glyph',
+    cluster: 'ciphers',
+    layoutMode: 'linear',
+    seedOffset: 0,
+    position: [3.5, -7.2, -4.5],
+    createdAt: 1735480000000,
+    isUserCreated: false,
+    accent: 'amber',
+    discovered: false,
+    authorNote: 'A solitary H trapezoid valid in either vertical orientation.',
+  },
+  {
     id: 'seed-voyager',
     title: 'Distant Signal',
     text: 'VOYAGER',
+    kind: 'constellation',
     cluster: 'ciphers',
     layoutMode: 'branching',
     seedOffset: 1,
@@ -226,31 +305,147 @@ const SEEDED_MESSAGES: UniverseMessage[] = [
   },
 ];
 
+const SEEDED_LINKS: UniverseLink[] = [
+  {
+    id: 'link-seed-meridian',
+    sourceId: 'seed-shark',
+    targetId: 'seed-orion-lyra',
+    kind: 'bridge',
+    createdAt: 1735100000000,
+  },
+  {
+    id: 'link-seed-archive',
+    sourceId: 'seed-starlight',
+    targetId: 'seed-solstice',
+    kind: 'bridge',
+    createdAt: 1735360000000,
+  },
+];
+
 export function loadUniverseMessages(): UniverseMessage[] {
   try {
     const raw = window.localStorage.getItem(MESSAGES_STORAGE_KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as unknown;
       if (Array.isArray(parsed) && parsed.length > 0) {
-        return parsed.filter(
-          (m): m is UniverseMessage =>
-            Boolean(m) &&
-            typeof m === 'object' &&
-            typeof (m as UniverseMessage).id === 'string' &&
-            typeof (m as UniverseMessage).text === 'string' &&
-            Array.isArray((m as UniverseMessage).position)
-        );
+        return parsed
+          .filter(
+            (m): m is UniverseMessage =>
+              Boolean(m) &&
+              typeof m === 'object' &&
+              typeof (m as UniverseMessage).id === 'string' &&
+              typeof (m as UniverseMessage).text === 'string' &&
+              Array.isArray((m as UniverseMessage).position)
+          )
+          .map((m) => {
+            const fallbackReading =
+              m.sentimentClass === undefined
+                ? analyzeTextEnergyDeterministic(m.text)
+                : null;
+            return {
+              ...m,
+              kind:
+                m.kind === 'loose_glyph' || m.kind === 'constellation'
+                  ? m.kind
+                  : m.text.replace(/[^a-zA-Z]/g, '').length === 1
+                    ? 'loose_glyph'
+                    : 'constellation',
+              energy: m.energy ?? fallbackReading?.energy ?? 0,
+              energyConfidence:
+                m.energyConfidence ?? fallbackReading?.confidence ?? 0.3,
+              valenceMix: m.valenceMix ?? fallbackReading?.valenceMix ?? 0,
+              sentimentClass:
+                m.sentimentClass ?? fallbackReading?.sentimentClass ?? 'neutral',
+              energyRationale:
+                m.energyRationale ?? fallbackReading?.rationale,
+              energySignals: m.energySignals ?? fallbackReading?.signals,
+              energySource: m.energySource ?? fallbackReading?.source ?? 'linguistic',
+            };
+          });
       }
     }
   } catch {
     // Fallback to seeded universe
   }
-  return SEEDED_MESSAGES.map((m) => ({ ...m, position: [...m.position] as [number, number, number] }));
+  return SEEDED_MESSAGES.map((m) => {
+    const reading = analyzeTextEnergyDeterministic(m.text);
+    return {
+      ...m,
+      position: [...m.position] as [number, number, number],
+      energy: reading.energy,
+      energyConfidence: reading.confidence,
+      valenceMix: reading.valenceMix,
+      sentimentClass: reading.sentimentClass,
+      energyRationale: reading.rationale,
+      energySignals: reading.signals,
+      energySource: reading.source,
+    };
+  });
 }
 
 export function saveUniverseMessages(messages: UniverseMessage[]): void {
   try {
     window.localStorage.setItem(MESSAGES_STORAGE_KEY, JSON.stringify(messages));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function getUnmigratedLocalCreations(): UniverseMessage[] {
+  try {
+    if (window.localStorage.getItem(LOCAL_MIGRATED_STORAGE_KEY) === '1') {
+      return [];
+    }
+    const raw = window.localStorage.getItem(MESSAGES_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (m): m is UniverseMessage =>
+        Boolean(m) &&
+        typeof m === 'object' &&
+        (m as UniverseMessage).isUserCreated === true &&
+        typeof (m as UniverseMessage).text === 'string' &&
+        Array.isArray((m as UniverseMessage).position)
+    );
+  } catch {
+    return [];
+  }
+}
+
+export function markLocalCreationsMigrated(): void {
+  try {
+    window.localStorage.setItem(LOCAL_MIGRATED_STORAGE_KEY, '1');
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function loadUniverseLinks(): UniverseLink[] {
+  try {
+    const raw = window.localStorage.getItem(LINKS_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as unknown;
+      if (Array.isArray(parsed)) {
+        return parsed.filter(
+          (l): l is UniverseLink =>
+            Boolean(l) &&
+            typeof l === 'object' &&
+            typeof (l as UniverseLink).id === 'string' &&
+            typeof (l as UniverseLink).sourceId === 'string' &&
+            typeof (l as UniverseLink).targetId === 'string'
+        );
+      }
+    }
+  } catch {
+    // Fallback to seeded links
+  }
+  return SEEDED_LINKS.map((l) => ({ ...l }));
+}
+
+export function saveUniverseLinks(links: UniverseLink[]): void {
+  try {
+    window.localStorage.setItem(LINKS_STORAGE_KEY, JSON.stringify(links));
   } catch {
     // Ignore storage quota errors
   }
@@ -281,8 +476,38 @@ export function saveVisualSettings(settings: UniverseVisualSettings): void {
 }
 
 /**
+ * Replaces the N-th canonical A-Z letter (0-indexed) inside raw text while
+ * strictly preserving spaces, punctuation, and sentence breaks.
+ */
+export function replaceLetterAtCharIndex(
+  rawText: string,
+  targetCharIndex: number,
+  replacementChar: string
+): string {
+  const cleanRep = replacementChar.replace(/[^a-zA-Z]/g, '').toUpperCase().slice(0, 1);
+  if (!cleanRep || targetCharIndex < 0) return rawText;
+
+  let letterCursor = 0;
+  let result = '';
+  for (let i = 0; i < rawText.length; i++) {
+    const ch = rawText[i];
+    if (/[a-zA-Z]/.test(ch)) {
+      if (letterCursor === targetCharIndex) {
+        result += cleanRep;
+      } else {
+        result += ch;
+      }
+      letterCursor++;
+    } else {
+      result += ch;
+    }
+  }
+  return result;
+}
+
+/**
  * Automatically chooses an uncluttered 3D coordinate near the selected cluster
- * so every newly created constellation has generous breathing room in space.
+ * so every newly created constellation or loose glyph has generous breathing room.
  */
 export function computeNextCelestialPosition(
   clusterId: ClusterId,
