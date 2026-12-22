@@ -4,6 +4,7 @@ import {
   type EnergySource,
   type SentimentClass,
 } from './sentimentEnergy';
+import type { LifecycleState } from './lifecycle';
 
 export type StarAccent = 'celestial' | 'ice' | 'violet' | 'amber';
 export type ClusterId = 'navigator' | 'lore' | 'ciphers' | 'personal';
@@ -44,7 +45,8 @@ export interface UniverseMessage {
   velocity?: [number, number, number];
   mass?: number;
   distortion?: number;
-  lifecycleState?: string;
+  lifecycleState?: LifecycleState;
+  transformProgress?: number;
   version?: number;
   editLockVisitorId?: string | null;
   editLockExpiresAt?: number | null;

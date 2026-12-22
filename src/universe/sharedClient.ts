@@ -38,6 +38,48 @@ export interface CompositionHistoryEvent {
   snapshot: Record<string, unknown>;
 }
 
+export interface ArchivedComposition {
+  id: string;
+  title: string;
+  text: string;
+  kind: CompositionKind;
+  cluster: ClusterId;
+  accent: StarAccent;
+  authorAlias: string | null;
+  energy: number;
+  sentimentClass: UniverseMessage['sentimentClass'];
+  lifecycleState: UniverseMessage['lifecycleState'];
+  archivedAt: number;
+  consumedByName: string | null;
+}
+
+export interface UniverseArchiveEvent {
+  id: number;
+  eventType: string;
+  compositionId: string | null;
+  occurredAt: number;
+  title: string;
+  detail: string;
+}
+
+export interface CompositionConsumedEvent {
+  consumedId: string;
+  title: string;
+  position: [number, number, number];
+  entityId: string;
+  entityName: string;
+  entityPosition: [number, number, number];
+  remnants: UniverseMessage[];
+  removedLinkIds: string[];
+}
+
+export interface CompositionCoalescedEvent {
+  mergedIds: [string, string];
+  composition: UniverseMessage;
+  midpoint: [number, number, number];
+  removedLinkIds: string[];
+}
+
 export interface CreateCompositionPayload {
   title: string;
   text: string;
@@ -482,6 +524,67 @@ export async function refineCompositionEnergy(
   }
 }
 
+export async function fetchUniverseArchive(): Promise<
+  SharedApiResult<{
+    consumed: ArchivedComposition[];
+    events: UniverseArchiveEvent[];
+  }>
+> {
+  try {
+    const res = await fetch('/api/archive');
+    const body = await parseJsonSafe(res);
+    if (!res.ok) {
+      return {
+        ok: false,
+        status: res.status,
+        error: typeof body.error === 'string' ? body.error : 'Archive error.',
+      };
+    }
+    return {
+      ok: true,
+      status: res.status,
+      data: {
+        consumed: Array.isArray(body.consumed)
+          ? (body.consumed as ArchivedComposition[])
+          : [],
+        events: Array.isArray(body.events)
+          ? (body.events as UniverseArchiveEvent[])
+          : [],
+      },
+    };
+  } catch {
+    return { ok: false, status: 0, error: 'Could not load archive.' };
+  }
+}
+
+export async function restoreArchivedComposition(
+  id: string
+): Promise<SharedApiResult<{ composition: UniverseMessage }>> {
+  try {
+    const headers = await buildAuthHeaders();
+    const res = await fetch(`/api/archive/${encodeURIComponent(id)}/restore`, {
+      method: 'POST',
+      headers,
+    });
+    const body = await parseJsonSafe(res);
+    if (!res.ok) {
+      return {
+        ok: false,
+        status: res.status,
+        error:
+          typeof body.error === 'string' ? body.error : 'Restore failed.',
+      };
+    }
+    return {
+      ok: true,
+      status: res.status,
+      data: { composition: body.composition as UniverseMessage },
+    };
+  } catch {
+    return { ok: false, status: 0, error: 'Could not restore constellation.' };
+  }
+}
+
 export async function reportCompositionAbuse(
   compositionId: string,
   reason: string
@@ -512,6 +615,8 @@ export interface UniverseSocketHandlers {
   onCompositionCreated: (composition: UniverseMessage) => void;
   onCompositionUpdated: (composition: UniverseMessage) => void;
   onCompositionArchived: (id: string) => void;
+  onCompositionConsumed?: (event: CompositionConsumedEvent) => void;
+  onCompositionCoalesced?: (event: CompositionCoalescedEvent) => void;
   onLinkCreated: (link: UniverseLink) => void;
   onLinkDeleted: (id: string) => void;
   onPhysicsTick?: (tick: PhysicsTickPayload) => void;
@@ -569,6 +674,53 @@ export function connectUniverseSocket(
           case 'composition:archived':
             if (typeof msg.id === 'string') {
               handlers.onCompositionArchived(msg.id);
+            }
+            break;
+          case 'composition:consumed':
+            if (
+              handlers.onCompositionConsumed &&
+              typeof msg.consumedId === 'string'
+            ) {
+              handlers.onCompositionConsumed({
+                consumedId: msg.consumedId,
+                title: String(msg.title ?? 'Untitled'),
+                position: Array.isArray(msg.position)
+                  ? (msg.position as [number, number, number])
+                  : [0, 0, 0],
+                entityId: String(msg.entityId ?? ''),
+                entityName: String(msg.entityName ?? 'Nyx Singularity'),
+                entityPosition: Array.isArray(msg.entityPosition)
+                  ? (msg.entityPosition as [number, number, number])
+                  : [0, 0, 0],
+                remnants: Array.isArray(msg.remnants)
+                  ? (msg.remnants as UniverseMessage[])
+                  : [],
+                removedLinkIds: Array.isArray(msg.removedLinkIds)
+                  ? (msg.removedLinkIds as string[])
+                  : [],
+              });
+            }
+            break;
+          case 'composition:coalesced':
+            if (
+              handlers.onCompositionCoalesced &&
+              Array.isArray(msg.mergedIds) &&
+              msg.mergedIds.length === 2 &&
+              msg.composition
+            ) {
+              handlers.onCompositionCoalesced({
+                mergedIds: [
+                  String(msg.mergedIds[0]),
+                  String(msg.mergedIds[1]),
+                ],
+                composition: msg.composition as UniverseMessage,
+                midpoint: Array.isArray(msg.midpoint)
+                  ? (msg.midpoint as [number, number, number])
+                  : [0, 0, 0],
+                removedLinkIds: Array.isArray(msg.removedLinkIds)
+                  ? (msg.removedLinkIds as string[])
+                  : [],
+              });
             }
             break;
           case 'link:created':

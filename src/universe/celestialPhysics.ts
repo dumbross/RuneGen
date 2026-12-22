@@ -7,6 +7,14 @@
  * distortion, and mutual entity-to-entity orbital choreography.
  */
 
+import {
+  DEFAULT_LIFECYCLE_THRESHOLDS,
+  evaluateLifecycleTransition,
+  normalizeLifecycleState,
+  type LifecycleState,
+  type LifecycleThresholds,
+} from './lifecycle.ts';
+
 export type CelestialEntityKind = 'white_hole' | 'black_hole';
 
 export interface CelestialEntity {
@@ -31,6 +39,11 @@ export interface PhysicsBody {
   energy: number;
   distortion: number;
   locked: boolean;
+  lifecycleState?: LifecycleState;
+  transformProgress?: number;
+  createdAt?: number;
+  updatedAt?: number;
+  isRemnant?: boolean;
 }
 
 export interface PhysicsLink {
@@ -95,6 +108,8 @@ export interface PhysicsCompositionDelta {
   position: [number, number, number];
   velocity: [number, number, number];
   distortion: number;
+  lifecycleState?: LifecycleState;
+  transformProgress?: number;
 }
 
 export interface PhysicsEntityDelta {
@@ -110,9 +125,32 @@ export interface PhysicsTickPayload {
   entities: PhysicsEntityDelta[];
 }
 
+export interface LifecycleTransitionEvent {
+  bodyId: string;
+  from: LifecycleState;
+  to: LifecycleState;
+  reason: string;
+}
+
+export interface ConsumptionTrigger {
+  bodyId: string;
+  entityId: string;
+  entityName: string;
+  entityPosition: [number, number, number];
+  position: [number, number, number];
+}
+
+export interface PhysicsStepOptions {
+  nowMs?: number;
+  allowConsumption?: boolean;
+  lifecycleThresholds?: LifecycleThresholds;
+}
+
 export interface PhysicsStepResult {
   bodies: PhysicsBody[];
   entities: CelestialEntity[];
+  lifecycleEvents: LifecycleTransitionEvent[];
+  consumptions: ConsumptionTrigger[];
 }
 
 export const DEFAULT_CELESTIAL_ENTITIES: CelestialEntity[] = [
@@ -174,15 +212,23 @@ export function stepCelestialPhysics(
   inputBodies: readonly PhysicsBody[],
   inputEntities: readonly CelestialEntity[],
   links: readonly PhysicsLink[],
-  config: SimulationConfig = DEFAULT_SIMULATION_CONFIG
+  config: SimulationConfig = DEFAULT_SIMULATION_CONFIG,
+  options: PhysicsStepOptions = {}
 ): PhysicsStepResult {
   const dt = clamp(config.dt, 0.05, 1.5);
   const epsSq = config.softening * config.softening;
+  const nowMs = options.nowMs ?? Date.now();
+  const allowConsumption = options.allowConsumption ?? true;
+  const thresholds = options.lifecycleThresholds ?? DEFAULT_LIFECYCLE_THRESHOLDS;
 
   const bodies: PhysicsBody[] = inputBodies.map((b) => ({
     ...b,
     position: [b.position[0], b.position[1], b.position[2]],
     velocity: [b.velocity[0], b.velocity[1], b.velocity[2]],
+    lifecycleState: normalizeLifecycleState(b.lifecycleState),
+    transformProgress: clamp(b.transformProgress ?? 0, 0, 1),
+    createdAt: b.createdAt ?? nowMs - 120_000,
+    updatedAt: b.updatedAt ?? nowMs - 60_000,
   }));
 
   const entities: CelestialEntity[] = inputEntities.map((e) => ({
@@ -196,6 +242,13 @@ export function stepCelestialPhysics(
   const sectors = new Map<string, number[]>();
   const forces = new Float64Array(bodies.length * 3);
   const targetDistortions = new Float64Array(bodies.length);
+  const nearestBlackDist = new Float64Array(bodies.length).fill(Infinity);
+  const nearestBlackHorizon = new Float64Array(bodies.length);
+  const nearestBlackIdx = new Int32Array(bodies.length).fill(-1);
+  const nearestWhiteDist = new Float64Array(bodies.length).fill(Infinity);
+  const nearestWhiteInfluence = new Float64Array(bodies.length);
+  const lifecycleEvents: LifecycleTransitionEvent[] = [];
+  const consumptions: ConsumptionTrigger[] = [];
 
   for (let i = 0; i < bodies.length; i++) {
     const b = bodies[i];
@@ -240,12 +293,23 @@ export function stepCelestialPhysics(
             const ny = dist > 1e-3 ? dy / dist : 0;
             const nz = dist > 1e-3 ? dz / dist : 0;
 
+            const bothLooseGlyphs =
+              bi.kind === 'loose_glyph' && bj.kind === 'loose_glyph';
+            const effectiveRepDist = bothLooseGlyphs ? 1.15 : repDist;
+
             let scalarForce = 0;
 
-            if (dist < repDist) {
+            if (dist < effectiveRepDist) {
               // Soft core repulsion preserves reading legibility
-              const overlap = (repDist - dist) / repDist;
-              scalarForce -= config.pairRepulsionStrength * overlap * overlap;
+              const overlap = (effectiveRepDist - dist) / effectiveRepDist;
+              const strength = bothLooseGlyphs
+                ? config.pairRepulsionStrength * 0.28
+                : config.pairRepulsionStrength;
+              scalarForce -= strength * overlap * overlap;
+            } else if (bothLooseGlyphs) {
+              // Loose & remnant glyphs gently draw together so they can coalesce organically
+              const inv = 1 / (distSq + epsSq);
+              scalarForce += config.pairAttractionStrength * 0.65 * inv;
             } else {
               // Energy-modulated harmonic attraction vs subtle polarity separation
               const product = bi.energy * bj.energy;
@@ -359,6 +423,10 @@ export function stepCelestialPhysics(
       const normProx = clamp(1 - dist / ent.influenceRadius, 0, 1);
 
       if (ent.kind === 'white_hole') {
+        if (dist < nearestWhiteDist[i]) {
+          nearestWhiteDist[i] = dist;
+          nearestWhiteInfluence[i] = ent.influenceRadius;
+        }
         // Outward generative buoyancy + radiant orbital swirl (extra responsive for loose glyphs)
         const glyphBoost = b.kind === 'loose_glyph' ? 1.45 : 1.0;
         const energyAffinity = 1 + clamp(b.energy * 0.25, -0.2, 0.3);
@@ -376,6 +444,11 @@ export function stepCelestialPhysics(
 
         whiteRelief = Math.max(whiteRelief, normProx * 0.65);
       } else {
+        if (dist < nearestBlackDist[i]) {
+          nearestBlackDist[i] = dist;
+          nearestBlackHorizon[i] = ent.eventHorizonRadius;
+          nearestBlackIdx[i] = eIdx;
+        }
         // Black hole: softened inward gravity + frame-dragging spiral swirl + tidal accretion distortion
         const negativeResonance = 1 + clamp(-b.energy * 0.32, -0.18, 0.38);
         const pull =
@@ -404,9 +477,17 @@ export function stepCelestialPhysics(
           localDistortion
         );
 
-        // Stage 5 protective photon-sphere deflection prevents destructive collapse before Stage 6
+        const isTransforming = b.lifecycleState === 'transforming';
         const safeFloor = ent.eventHorizonRadius * 1.55;
-        if (dist < safeFloor) {
+        if (isTransforming) {
+          // Stage 6 event-horizon collapse spiral: draw steadily inward toward singularity core
+          const collapsePull = Math.max(pull * 1.5, 1.45);
+          const collapseSwirl = swirl * (1.25 + (b.transformProgress ?? 0) * 0.8);
+          forces[i * 3] += rx * collapsePull - tx * collapseSwirl;
+          forces[i * 3 + 1] += ry * collapsePull - ty * collapseSwirl;
+          forces[i * 3 + 2] += rz * collapsePull - tz * collapseSwirl;
+        } else if (dist < safeFloor) {
+          // Non-transforming brush against the photon sphere: tangential shear deflection
           const pushOut = ((safeFloor - dist) / safeFloor) * 3.4;
           forces[i * 3] += -rx * pushOut - tx * swirl * 1.45;
           forces[i * 3 + 1] += -ry * pushOut - ty * swirl * 1.45;
@@ -422,11 +503,41 @@ export function stepCelestialPhysics(
     targetDistortions[i] = clamp(maxAccretionDistortion - whiteRelief * 0.35, 0, 1);
   }
 
-  // 4. Integrate Composition & Loose Glyph Velocities, Positions, Containment & Distortion
+  // 4. Integrate Composition & Loose Glyph Velocities, Positions, Containment, Distortion & Lifecycles
   for (let i = 0; i < bodies.length; i++) {
     const b = bodies[i];
+    const prevState = normalizeLifecycleState(b.lifecycleState);
+
     if (b.locked) {
       b.velocity = [0, 0, 0];
+      const evalLocked = evaluateLifecycleTransition(
+        {
+          currentState: prevState,
+          transformProgress: b.transformProgress ?? 0,
+          ageMs: Math.max(0, nowMs - (b.createdAt ?? nowMs)),
+          idleMs: 0,
+          distortion: b.distortion,
+          speed: 0,
+          locked: true,
+          nearestBlackHoleDist: nearestBlackDist[i],
+          nearestBlackHoleHorizon: nearestBlackHorizon[i],
+          nearestWhiteHoleDist: nearestWhiteDist[i],
+          nearestWhiteHoleInfluence: nearestWhiteInfluence[i],
+          dt,
+          allowConsumption: false,
+        },
+        thresholds
+      );
+      b.lifecycleState = evalLocked.nextState;
+      b.transformProgress = round3(evalLocked.nextTransformProgress);
+      if (evalLocked.nextState !== prevState && evalLocked.transitionReason) {
+        lifecycleEvents.push({
+          bodyId: b.id,
+          from: prevState,
+          to: evalLocked.nextState,
+          reason: evalLocked.transitionReason,
+        });
+      }
       continue;
     }
 
@@ -472,6 +583,54 @@ export function stepCelestialPhysics(
     const nextDist =
       b.distortion + (targetDistortions[i] - b.distortion) * clamp(dt * 0.9, 0.12, 0.65);
     b.distortion = round3(clamp(nextDist, 0, 1));
+
+    // Evaluate Stage 6 Lifecycle State Machine
+    const evalRes = evaluateLifecycleTransition(
+      {
+        currentState: prevState,
+        transformProgress: b.transformProgress ?? 0,
+        ageMs: Math.max(0, nowMs - (b.createdAt ?? nowMs)),
+        idleMs: Math.max(0, nowMs - (b.updatedAt ?? b.createdAt ?? nowMs)),
+        distortion: b.distortion,
+        speed: Math.hypot(b.velocity[0], b.velocity[1], b.velocity[2]),
+        locked: false,
+        nearestBlackHoleDist: nearestBlackDist[i],
+        nearestBlackHoleHorizon: nearestBlackHorizon[i],
+        nearestWhiteHoleDist: nearestWhiteDist[i],
+        nearestWhiteHoleInfluence: nearestWhiteInfluence[i],
+        dt,
+        allowConsumption,
+      },
+      thresholds
+    );
+
+    b.lifecycleState = evalRes.nextState;
+    b.transformProgress = round3(evalRes.nextTransformProgress);
+
+    if (evalRes.nextState !== prevState && evalRes.transitionReason) {
+      lifecycleEvents.push({
+        bodyId: b.id,
+        from: prevState,
+        to: evalRes.nextState,
+        reason: evalRes.transitionReason,
+      });
+    }
+
+    if (evalRes.nextState === 'consumed' && prevState !== 'consumed') {
+      const bh =
+        nearestBlackIdx[i] >= 0
+          ? entities[nearestBlackIdx[i]]
+          : entities.find((e) => e.kind === 'black_hole');
+      if (bh) {
+        consumptions.push({
+          bodyId: b.id,
+          entityId: bh.id,
+          entityName: bh.name,
+          entityPosition: [...bh.position],
+          position: [...b.position],
+        });
+      }
+    }
   }
 
   // 5. Entity-to-Entity Mutual Choreography (White Hole & Black Hole slow binary dance)
@@ -555,5 +714,5 @@ export function stepCelestialPhysics(
     ];
   }
 
-  return { bodies, entities };
+  return { bodies, entities, lifecycleEvents, consumptions };
 }

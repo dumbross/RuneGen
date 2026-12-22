@@ -12,9 +12,11 @@ import {
   createAnonymousVisitor,
   createComposition,
   listCompositionHistory,
+  listUniverseArchive,
   listUniverseState,
   reanalyzeCompositionEnergy,
   recordAbuseReport,
+  restoreConsumedComposition,
   setCompositionLock,
   toggleCompositionLink,
   updateComposition,
@@ -166,8 +168,8 @@ async function startServer() {
   // 4. Fetch shared universe snapshot (open to all visitors without login)
   app.get('/api/universe', async (_req, res) => {
     try {
-      await physicsEngine.ensureInitialized();
       const rawState = await listUniverseState(ASTRONYMIC_WORLD_ID);
+      await physicsEngine.ensureInitialized(rawState);
       const state = physicsEngine.overlayLiveState(rawState);
       res.json({
         worldId: ASTRONYMIC_WORLD_ID,
@@ -436,6 +438,43 @@ async function startServer() {
           return;
         }
         const msg = err instanceof Error ? err.message : 'Report failed';
+        res.status(500).json({ error: msg });
+      }
+    }
+  );
+
+  // 13. Universe Archive & Event Memory Ledger (Stage 6)
+  app.get('/api/archive', async (_req, res) => {
+    try {
+      const archive = await listUniverseArchive(ASTRONYMIC_WORLD_ID);
+      res.json(archive);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Archive load failed';
+      res.status(500).json({ error: msg });
+    }
+  });
+
+  // 14. Restore a consumed/archived constellation into active space in 'forming' state
+  app.post(
+    '/api/archive/:id/restore',
+    resolveVisitor,
+    rateLimitWrites,
+    async (req: VisitorRequest, res) => {
+      try {
+        const restored = await restoreConsumedComposition(
+          String(req.params.id),
+          req.visitor,
+          ASTRONYMIC_WORLD_ID
+        );
+        physicsEngine.syncComposition(restored);
+        broadcast({ type: 'composition:created', composition: restored });
+        res.json({ composition: restored });
+      } catch (err) {
+        if (err instanceof ConflictError) {
+          res.status(err.statusCode).json({ error: err.message });
+          return;
+        }
+        const msg = err instanceof Error ? err.message : 'Restore failed';
         res.status(500).json({ error: msg });
       }
     }

@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import { and, desc, eq, isNull, or } from 'drizzle-orm';
-import { db } from './index.ts';
+import { db, withDbRetry } from './index.ts';
 import {
   abuseReports,
   celestialEntities,
@@ -21,6 +21,11 @@ import {
   DEFAULT_SIMULATION_CONFIG,
   type CelestialEntity,
 } from '../universe/celestialPhysics.ts';
+import {
+  deriveRemnantDescriptors,
+  normalizeLifecycleState,
+  type LifecycleState,
+} from '../universe/lifecycle.ts';
 import {
   analyzeCompositionEnergy,
   enrichCompositionEnergyWithGemini,
@@ -74,7 +79,7 @@ export interface SharedCompositionDto {
   velocity: [number, number, number];
   mass: number;
   distortion: number;
-  lifecycleState: string;
+  lifecycleState: LifecycleState;
   version: number;
   editLockVisitorId: string | null;
   editLockExpiresAt: number | null;
@@ -209,7 +214,7 @@ function rowToCompositionDto(
     velocity: [row.velX, row.velY, row.velZ],
     mass: row.mass,
     distortion: row.distortion,
-    lifecycleState: row.lifecycleState,
+    lifecycleState: normalizeLifecycleState(row.lifecycleState),
     version: row.version,
     editLockVisitorId: activeLock,
     editLockExpiresAt: activeLock ? lockExp : null,
@@ -370,8 +375,8 @@ let worldSeedPromise: Promise<void> | null = null;
 
 export async function ensureAstronymicWorldReady(): Promise<void> {
   if (!worldSeedPromise) {
-    worldSeedPromise = (async () => {
-      try {
+    worldSeedPromise = withDbRetry(
+      async () => {
         await db
           .insert(worlds)
           .values({
@@ -514,14 +519,15 @@ export async function ensureAstronymicWorldReady(): Promise<void> {
             })
             .where(eq(worlds.id, ASTRONYMIC_WORLD_ID));
         }
-      } catch (error) {
-        worldSeedPromise = null;
-        console.error('Failed to initialize Astronymic world:', error);
-        throw new Error('Failed to initialize shared universe.', {
-          cause: error,
-        });
-      }
-    })();
+      },
+      { attempts: 4, baseDelayMs: 350 }
+    ).catch((error) => {
+      worldSeedPromise = null;
+      console.error('Failed to initialize Astronymic world:', error);
+      throw new Error('Failed to initialize shared universe.', {
+        cause: error,
+      });
+    });
   }
   return worldSeedPromise;
 }
@@ -536,14 +542,16 @@ export async function createAnonymousVisitor(
         ? displayAlias.trim().slice(0, 28)
         : `Wanderer ${id.slice(0, 4).toUpperCase()}`;
 
-    const rows = await db
-      .insert(visitors)
-      .values({
-        id,
-        kind: 'anonymous',
-        displayAlias: alias,
-      })
-      .returning();
+    const rows = await withDbRetry(() =>
+      db
+        .insert(visitors)
+        .values({
+          id,
+          kind: 'anonymous',
+          displayAlias: alias,
+        })
+        .returning()
+    );
 
     const row = rows[0];
     return {
@@ -561,11 +569,13 @@ export async function createAnonymousVisitor(
 
 export async function touchVisitor(id: string): Promise<VisitorIdentity | null> {
   try {
-    const rows = await db
-      .update(visitors)
-      .set({ lastSeenAt: new Date() })
-      .where(eq(visitors.id, id))
-      .returning();
+    const rows = await withDbRetry(() =>
+      db
+        .update(visitors)
+        .set({ lastSeenAt: new Date() })
+        .where(eq(visitors.id, id))
+        .returning()
+    );
     const row = rows[0];
     if (!row) return null;
     return {
@@ -587,24 +597,26 @@ export async function getOrCreateAuthenticatedVisitor(
   displayAlias: string
 ): Promise<VisitorIdentity> {
   try {
-    const rows = await db
-      .insert(visitors)
-      .values({
-        id: `usr-${crypto.randomUUID()}`,
-        kind: 'authenticated',
-        firebaseUid,
-        email,
-        displayAlias,
-        lastSeenAt: new Date(),
-      })
-      .onConflictDoUpdate({
-        target: visitors.firebaseUid,
-        set: {
+    const rows = await withDbRetry(() =>
+      db
+        .insert(visitors)
+        .values({
+          id: `usr-${crypto.randomUUID()}`,
+          kind: 'authenticated',
+          firebaseUid,
           email,
+          displayAlias,
           lastSeenAt: new Date(),
-        },
-      })
-      .returning();
+        })
+        .onConflictDoUpdate({
+          target: visitors.firebaseUid,
+          set: {
+            email,
+            lastSeenAt: new Date(),
+          },
+        })
+        .returning()
+    );
 
     const row = rows[0];
     return {
@@ -679,55 +691,70 @@ export async function listUniverseState(worldId = ASTRONYMIC_WORLD_ID): Promise<
   links: SharedLinkDto[];
   celestialEntities: CelestialEntity[];
   simTick: number;
+  lastSimulatedAt: number;
 }> {
   try {
     await ensureAstronymicWorldReady();
 
-    const [worldRows, compRows, linkRows, entityRows] = await Promise.all([
-      db
-        .select({ simTick: worlds.simTick })
-        .from(worlds)
-        .where(eq(worlds.id, worldId))
-        .limit(1),
-      db
-        .select()
-        .from(compositions)
-        .where(
-          and(
-            eq(compositions.worldId, worldId),
-            eq(compositions.isArchived, false)
+    return await withDbRetry(
+      async () => {
+        const worldRows = await db
+          .select({
+            simTick: worlds.simTick,
+            lastSimulatedAt: worlds.lastSimulatedAt,
+          })
+          .from(worlds)
+          .where(eq(worlds.id, worldId))
+          .limit(1);
+
+        const compRows = await db
+          .select()
+          .from(compositions)
+          .where(
+            and(
+              eq(compositions.worldId, worldId),
+              eq(compositions.isArchived, false)
+            )
           )
-        )
-        .orderBy(desc(compositions.createdAt))
-        .limit(500),
-      db
-        .select()
-        .from(compositionLinks)
-        .where(eq(compositionLinks.worldId, worldId))
-        .limit(1000),
-      db
-        .select()
-        .from(celestialEntities)
-        .where(eq(celestialEntities.worldId, worldId))
-        .limit(32),
-    ]);
+          .orderBy(desc(compositions.createdAt))
+          .limit(500);
 
-    const activeIds = new Set(compRows.map((r) => r.id));
+        const linkRows = await db
+          .select()
+          .from(compositionLinks)
+          .where(eq(compositionLinks.worldId, worldId))
+          .limit(1000);
 
-    return {
-      compositions: compRows.map(rowToCompositionDto),
-      links: linkRows
-        .filter((l) => activeIds.has(l.sourceId) && activeIds.has(l.targetId))
-        .map((l) => ({
-          id: l.id,
-          sourceId: l.sourceId,
-          targetId: l.targetId,
-          kind: l.kind === 'orbit' ? 'orbit' : 'bridge',
-          createdAt: l.createdAt.getTime(),
-        })),
-      celestialEntities: entityRows.map(rowToCelestialEntity),
-      simTick: worldRows[0]?.simTick ?? 0,
-    };
+        const entityRows = await db
+          .select()
+          .from(celestialEntities)
+          .where(eq(celestialEntities.worldId, worldId))
+          .limit(32);
+
+        const activeIds = new Set(compRows.map((r) => r.id));
+
+        return {
+          compositions: compRows.map(rowToCompositionDto),
+          links: linkRows
+            .filter(
+              (l) => activeIds.has(l.sourceId) && activeIds.has(l.targetId)
+            )
+            .map((l) => ({
+              id: l.id,
+              sourceId: l.sourceId,
+              targetId: l.targetId,
+              kind: l.kind === 'orbit' ? 'orbit' : 'bridge',
+              createdAt: l.createdAt.getTime(),
+            })),
+          celestialEntities: entityRows.map(rowToCelestialEntity),
+          simTick: worldRows[0]?.simTick ?? 0,
+          lastSimulatedAt: worldRows[0]?.lastSimulatedAt
+            ? worldRows[0].lastSimulatedAt.getTime()
+            : Date.now(),
+        };
+      },
+      { attempts: 4, baseDelayMs: 300 }
+    );
   } catch (error) {
     console.error('Database listUniverseState failed:', error);
     throw new Error('Failed to load shared universe.', { cause: error });
@@ -930,6 +957,14 @@ export async function updateComposition(
       version: current.version + 1,
     };
 
+    // Visitor interaction awakens dormant constellations and rescues transforming ones
+    if (
+      current.lifecycleState === 'dormant' ||
+      current.lifecycleState === 'transforming'
+    ) {
+      updates.lifecycleState = 'active';
+    }
+
     let eventType: 'updated' | 'moved' = 'updated';
 
     if (typeof patch.title === 'string' && patch.title.trim()) {
@@ -995,9 +1030,13 @@ export async function updateComposition(
       updates.velX = 0;
       updates.velY = 0;
       updates.velZ = 0;
+      updates.distortion = 0;
       updates.sectorX = sx;
       updates.sectorY = sy;
       updates.sectorZ = sz;
+      if (current.lifecycleState === 'unstable' || current.lifecycleState === 'transforming') {
+        updates.lifecycleState = 'active';
+      }
       if (
         patch.title === undefined &&
         patch.text === undefined &&
@@ -1379,5 +1418,581 @@ export async function recordAbuseReport(
     if (error instanceof ConflictError) throw error;
     console.error('Database recordAbuseReport failed:', error);
     throw new Error('Failed to submit report.', { cause: error });
+  }
+}
+
+export interface ConsumptionRitualResult {
+  consumedId: string;
+  title: string;
+  position: [number, number, number];
+  entityId: string;
+  entityName: string;
+  entityPosition: [number, number, number];
+  remnants: SharedCompositionDto[];
+  removedLinkIds: string[];
+}
+
+/**
+ * Executes an atomic Stage 6 Event-Horizon Consumption Ritual:
+ * - Marks the composition as `consumed` (soft-archived, 100% recoverable)
+ * - Preserves its complete snapshot in `universe_events`
+ * - Removes active bridges attached to the consumed composition
+ * - Spawns 0–2 transformed Remnant Loose Glyphs in `forming` state
+ */
+export async function executeConsumptionRitual(params: {
+  compositionId: string;
+  entityId: string;
+  entityName: string;
+  entityPosition: [number, number, number];
+  eventHorizonRadius: number;
+  whiteHole?: {
+    name: string;
+    position: [number, number, number];
+    eventHorizonRadius: number;
+  } | null;
+  worldId?: string;
+}): Promise<ConsumptionRitualResult | null> {
+  const worldId = params.worldId ?? ASTRONYMIC_WORLD_ID;
+
+  try {
+    return await withDbRetry(async () => {
+      return await db.transaction(async (tx) => {
+        const rows = await tx
+          .select()
+          .from(compositions)
+          .where(
+            and(
+              eq(compositions.id, params.compositionId),
+              eq(compositions.worldId, worldId),
+              eq(compositions.isArchived, false)
+            )
+          )
+          .limit(1);
+
+        const current = rows[0];
+        if (!current) return null;
+
+        const snapshotDto = rowToCompositionDto(current);
+        const now = new Date();
+
+        await tx
+          .update(compositions)
+          .set({
+            lifecycleState: 'consumed',
+            isArchived: true,
+            distortion: 1,
+            velX: 0,
+            velY: 0,
+            velZ: 0,
+            editLockVisitorId: null,
+            editLockExpiresAt: null,
+            updatedAt: now,
+          })
+          .where(eq(compositions.id, current.id));
+
+        const deletedLinks = await tx
+          .delete(compositionLinks)
+          .where(
+            or(
+              eq(compositionLinks.sourceId, current.id),
+              eq(compositionLinks.targetId, current.id)
+            )
+          )
+          .returning({ id: compositionLinks.id });
+
+        await tx.insert(universeEvents).values({
+          worldId,
+          eventType: 'consumed',
+          compositionId: current.id,
+          actorVisitorId: null,
+          snapshot: {
+            ...(snapshotDto as unknown as Record<string, unknown>),
+            consumedByEntityId: params.entityId,
+            consumedByEntityName: params.entityName,
+            consumedAt: now.getTime(),
+          },
+        });
+
+        const isRemnant = Boolean(
+          current.authorNote && current.authorNote.startsWith('Remnant glyph')
+        );
+        const remnantSpecs = deriveRemnantDescriptors(
+          {
+            title: current.title,
+            text: current.rawText,
+            kind:
+              current.kind === 'loose_glyph' ? 'loose_glyph' : 'constellation',
+            isRemnant,
+          },
+          {
+            name: params.entityName,
+            position: params.entityPosition,
+            eventHorizonRadius: params.eventHorizonRadius,
+          },
+          params.whiteHole
+        );
+
+        const remnants: SharedCompositionDto[] = [];
+        for (const spec of remnantSpecs) {
+          const remId = `rem-${crypto.randomUUID().slice(0, 10)}`;
+          const [sx, sy, sz] = computeSector(spec.position);
+          const reading = analyzeTextEnergyDeterministic(spec.char);
+
+          const inserted = await tx
+            .insert(compositions)
+            .values({
+              id: remId,
+              worldId,
+              kind: 'loose_glyph',
+              title: spec.title,
+              rawText: spec.char,
+              cluster: current.cluster,
+              layoutMode: 'linear',
+              seedOffset: 0,
+              posX: spec.position[0],
+              posY: spec.position[1],
+              posZ: spec.position[2],
+              velX: spec.velocity[0],
+              velY: spec.velocity[1],
+              velZ: spec.velocity[2],
+              sectorX: sx,
+              sectorY: sy,
+              sectorZ: sz,
+              accent: spec.accent,
+              authorNote: spec.authorNote,
+              mass: 0.55,
+              energy: reading.energy,
+              energyConfidence: reading.confidence,
+              valenceMix: reading.valenceMix,
+              sentimentClass: reading.sentimentClass,
+              energyMeta: {
+                rationale: reading.rationale,
+                signals: reading.signals,
+                source: reading.source,
+              },
+              authorVisitorId: current.authorVisitorId,
+              authorAlias: current.authorAlias,
+              isSeeded: false,
+              lifecycleState: 'forming',
+              version: 1,
+            })
+            .returning();
+
+          const remDto = rowToCompositionDto(inserted[0]);
+          remnants.push(remDto);
+
+          await tx.insert(universeEvents).values({
+            worldId,
+            eventType: 'remnant_born',
+            compositionId: remDto.id,
+            actorVisitorId: null,
+            snapshot: {
+              ...(remDto as unknown as Record<string, unknown>),
+              parentCompositionId: current.id,
+              parentTitle: current.title,
+              entityId: params.entityId,
+              entityName: params.entityName,
+            },
+          });
+        }
+
+        return {
+          consumedId: current.id,
+          title: current.title,
+          position: [current.posX, current.posY, current.posZ],
+          entityId: params.entityId,
+          entityName: params.entityName,
+          entityPosition: params.entityPosition,
+          remnants,
+          removedLinkIds: deletedLinks.map((l) => l.id),
+        };
+      });
+    });
+  } catch (error) {
+    console.error('Database executeConsumptionRitual failed:', error);
+    return null;
+  }
+}
+
+export interface ArchivedCompositionDto {
+  id: string;
+  title: string;
+  text: string;
+  kind: 'constellation' | 'loose_glyph';
+  cluster: 'navigator' | 'lore' | 'ciphers' | 'personal';
+  accent: 'celestial' | 'ice' | 'violet' | 'amber';
+  authorAlias: string | null;
+  lifecycleState: LifecycleState;
+  archivedAt: number;
+  consumedByName?: string;
+}
+
+export interface UniverseArchiveEventDto {
+  id: number;
+  eventType: string;
+  compositionId: string | null;
+  occurredAt: number;
+  title: string;
+  detail: string;
+}
+
+export async function listUniverseArchive(
+  worldId = ASTRONYMIC_WORLD_ID
+): Promise<{
+  consumed: ArchivedCompositionDto[];
+  events: UniverseArchiveEventDto[];
+}> {
+  try {
+    await ensureAstronymicWorldReady();
+
+    return await withDbRetry(async () => {
+      const archivedRows = await db
+        .select()
+        .from(compositions)
+        .where(
+          and(
+            eq(compositions.worldId, worldId),
+            eq(compositions.isArchived, true)
+          )
+        )
+        .orderBy(desc(compositions.updatedAt))
+        .limit(40);
+
+      const recentEvents = await db
+        .select()
+        .from(universeEvents)
+        .where(
+          and(
+            eq(universeEvents.worldId, worldId),
+            or(
+              eq(universeEvents.eventType, 'consumed'),
+              eq(universeEvents.eventType, 'remnant_born'),
+              eq(universeEvents.eventType, 'coalesced'),
+              eq(universeEvents.eventType, 'restored'),
+              eq(universeEvents.eventType, 'archived')
+            )
+          )
+        )
+        .orderBy(desc(universeEvents.occurredAt))
+        .limit(40);
+
+      const consumedByMap = new Map<string, string>();
+      for (const ev of recentEvents) {
+        if (
+          ev.eventType === 'consumed' &&
+          ev.compositionId &&
+          typeof ev.snapshot?.consumedByEntityName === 'string'
+        ) {
+          consumedByMap.set(ev.compositionId, ev.snapshot.consumedByEntityName);
+        }
+      }
+
+      const consumed: ArchivedCompositionDto[] = archivedRows.map((row) => ({
+        id: row.id,
+        title: row.title,
+        text: row.rawText,
+        kind: row.kind === 'loose_glyph' ? 'loose_glyph' : 'constellation',
+        cluster: VALID_CLUSTERS.has(row.cluster)
+          ? (row.cluster as 'navigator' | 'lore' | 'ciphers' | 'personal')
+          : 'personal',
+        accent: VALID_ACCENTS.has(row.accent)
+          ? (row.accent as 'celestial' | 'ice' | 'violet' | 'amber')
+          : 'celestial',
+        authorAlias: row.authorAlias ?? null,
+        lifecycleState: normalizeLifecycleState(row.lifecycleState),
+        archivedAt: row.updatedAt.getTime(),
+        consumedByName: consumedByMap.get(row.id),
+      }));
+
+      const events: UniverseArchiveEventDto[] = recentEvents.map((ev) => {
+        const snap = ev.snapshot ?? {};
+        const title =
+          typeof snap.title === 'string' && snap.title
+            ? snap.title
+            : 'Constellation';
+        let detail = '';
+        if (ev.eventType === 'consumed') {
+          const ent =
+            typeof snap.consumedByEntityName === 'string'
+              ? snap.consumedByEntityName
+              : 'a singularity';
+          detail = `Crossed ${ent}'s event horizon`;
+        } else if (ev.eventType === 'remnant_born') {
+          const parent =
+            typeof snap.parentTitle === 'string'
+              ? snap.parentTitle
+              : 'a consumed work';
+          detail = `Remnant released from "${parent}"`;
+        } else if (ev.eventType === 'coalesced') {
+          const sources = Array.isArray(snap.sourceTitles)
+            ? (snap.sourceTitles as string[]).join(' + ')
+            : 'drifting glyphs';
+          detail = `Coalesced spontaneously from ${sources}`;
+        } else if (ev.eventType === 'restored') {
+          detail = 'Restored from the Universe Archive';
+        } else {
+          detail = 'Archived from active space';
+        }
+
+        return {
+          id: ev.id,
+          eventType: ev.eventType,
+          compositionId: ev.compositionId,
+          occurredAt: ev.occurredAt.getTime(),
+          title,
+          detail,
+        };
+      });
+
+      return { consumed, events };
+    });
+  } catch (error) {
+    console.error('Database listUniverseArchive failed:', error);
+    throw new Error('Failed to load universe archive.', { cause: error });
+  }
+}
+
+export async function restoreConsumedComposition(
+  compositionId: string,
+  actor: VisitorIdentity | undefined,
+  worldId = ASTRONYMIC_WORLD_ID
+): Promise<SharedCompositionDto> {
+  try {
+    return await withDbRetry(async () => {
+      return await db.transaction(async (tx) => {
+        const rows = await tx
+          .select()
+          .from(compositions)
+          .where(
+            and(
+              eq(compositions.id, compositionId),
+              eq(compositions.worldId, worldId),
+              eq(compositions.isArchived, true)
+            )
+          )
+          .limit(1);
+
+        const current = rows[0];
+        if (!current) {
+          throw new ConflictError(
+            'Archived constellation not found or already active.',
+            404
+          );
+        }
+
+        // Place restored constellation in a serene open quadrant away from Nyx Singularity
+        let hash = 0;
+        for (let i = 0; i < current.id.length; i++) {
+          hash = (hash * 31 + current.id.charCodeAt(i)) >>> 0;
+        }
+        const angle = ((hash % 360) * Math.PI) / 180;
+        const safePos: [number, number, number] = [
+          Number((8 + Math.cos(angle) * 7.5).toFixed(2)),
+          Number((5 + Math.sin(angle) * 4.5).toFixed(2)),
+          Number((-5 - (hash % 7)).toFixed(2)),
+        ];
+        const [sx, sy, sz] = computeSector(safePos);
+        const now = new Date();
+
+        const updated = await tx
+          .update(compositions)
+          .set({
+            isArchived: false,
+            lifecycleState: 'forming',
+            distortion: 0,
+            posX: safePos[0],
+            posY: safePos[1],
+            posZ: safePos[2],
+            velX: 0,
+            velY: 0,
+            velZ: 0,
+            sectorX: sx,
+            sectorY: sy,
+            sectorZ: sz,
+            editLockVisitorId: null,
+            editLockExpiresAt: null,
+            version: current.version + 1,
+            updatedAt: now,
+          })
+          .where(eq(compositions.id, current.id))
+          .returning();
+
+        const dto = rowToCompositionDto(updated[0]);
+
+        await tx.insert(universeEvents).values({
+          worldId,
+          eventType: 'restored',
+          compositionId: dto.id,
+          actorVisitorId: actor?.id ?? null,
+          snapshot: dto as unknown as Record<string, unknown>,
+        });
+
+        return dto;
+      });
+    });
+  } catch (error) {
+    if (error instanceof ConflictError) throw error;
+    console.error('Database restoreConsumedComposition failed:', error);
+    throw new Error('Failed to restore constellation.', { cause: error });
+  }
+}
+
+export interface CoalesceRitualResult {
+  mergedIds: [string, string];
+  composition: SharedCompositionDto;
+  midpoint: [number, number, number];
+  removedLinkIds: string[];
+}
+
+/**
+ * Atomic Stage 7 spontaneous coalescence ritual: merges two drifting loose glyphs
+ * into a single newly forming emergent constellation while preserving both
+ * parent glyphs in the archive & universe_events ledger.
+ */
+export async function executeRemnantCoalescence(params: {
+  glyphIds: [string, string];
+  midpoint: [number, number, number];
+  combinedText: string;
+  title: string;
+  cluster: 'navigator' | 'lore' | 'ciphers' | 'personal';
+  accent: 'celestial' | 'ice' | 'violet' | 'amber';
+  sourceLetters: [string, string];
+  worldId?: string;
+}): Promise<CoalesceRitualResult | null> {
+  const worldId = params.worldId ?? ASTRONYMIC_WORLD_ID;
+  const [idA, idB] = params.glyphIds;
+
+  try {
+    return await withDbRetry(async () => {
+      return await db.transaction(async (tx) => {
+        const rows = await tx
+          .select()
+          .from(compositions)
+          .where(
+            and(
+              eq(compositions.worldId, worldId),
+              eq(compositions.isArchived, false),
+              or(eq(compositions.id, idA), eq(compositions.id, idB))
+            )
+          );
+
+        if (rows.length !== 2) return null;
+        const now = new Date();
+        const rowA = rows.find((r) => r.id === idA);
+        const rowB = rows.find((r) => r.id === idB);
+        if (!rowA || !rowB) return null;
+        if (rowA.kind !== 'loose_glyph' || rowB.kind !== 'loose_glyph') {
+          return null;
+        }
+        if (
+          (rowA.editLockExpiresAt && rowA.editLockExpiresAt > now) ||
+          (rowB.editLockExpiresAt && rowB.editLockExpiresAt > now)
+        ) {
+          return null;
+        }
+
+        // Archive both parent loose glyphs so they remain recoverable in Archive
+        await tx
+          .update(compositions)
+          .set({
+            isArchived: true,
+            lifecycleState: 'consumed',
+            editLockVisitorId: null,
+            editLockExpiresAt: null,
+            updatedAt: now,
+          })
+          .where(or(eq(compositions.id, idA), eq(compositions.id, idB)));
+
+        const deletedLinks = await tx
+          .delete(compositionLinks)
+          .where(
+            and(
+              eq(compositionLinks.worldId, worldId),
+              or(
+                eq(compositionLinks.sourceId, idA),
+                eq(compositionLinks.targetId, idA),
+                eq(compositionLinks.sourceId, idB),
+                eq(compositionLinks.targetId, idB)
+              )
+            )
+          )
+          .returning();
+
+        const [sx, sy, sz] = computeSector(params.midpoint);
+        const reading = analyzeTextEnergyDeterministic(params.combinedText);
+        const newId = `eme-${crypto.randomUUID().slice(0, 10)}`;
+        const velX = Number(((rowA.velX + rowB.velX) * 0.35).toFixed(3));
+        const velY = Number(((rowA.velY + rowB.velY) * 0.35).toFixed(3));
+        const velZ = Number(((rowA.velZ + rowB.velZ) * 0.35).toFixed(3));
+
+        const inserted = await tx
+          .insert(compositions)
+          .values({
+            id: newId,
+            worldId,
+            kind: 'constellation',
+            title: params.title,
+            rawText: params.combinedText,
+            cluster: VALID_CLUSTERS.has(params.cluster)
+              ? params.cluster
+              : 'personal',
+            layoutMode: 'branching',
+            seedOffset: 0,
+            posX: params.midpoint[0],
+            posY: params.midpoint[1],
+            posZ: params.midpoint[2],
+            velX,
+            velY,
+            velZ,
+            sectorX: sx,
+            sectorY: sy,
+            sectorZ: sz,
+            accent: VALID_ACCENTS.has(params.accent) ? params.accent : 'ice',
+            authorNote: `Spontaneously coalesced from "${rowA.title}" and "${rowB.title}".`,
+            mass: 1.15,
+            energy: reading.energy,
+            energyConfidence: reading.confidence,
+            valenceMix: reading.valenceMix,
+            sentimentClass: reading.sentimentClass,
+            energyMeta: {
+              rationale: reading.rationale,
+              signals: reading.signals,
+              source: reading.source,
+            },
+            authorVisitorId: rowA.authorVisitorId ?? rowB.authorVisitorId,
+            authorAlias:
+              rowA.authorAlias ?? rowB.authorAlias ?? 'Emergent Field',
+            isSeeded: false,
+            lifecycleState: 'forming',
+            version: 1,
+          })
+          .returning();
+
+        const createdDto = rowToCompositionDto(inserted[0]);
+
+        await tx.insert(universeEvents).values({
+          worldId,
+          eventType: 'coalesced',
+          compositionId: createdDto.id,
+          actorVisitorId: null,
+          snapshot: {
+            ...(createdDto as unknown as Record<string, unknown>),
+            mergedIds: [idA, idB],
+            sourceTitles: [rowA.title, rowB.title],
+            sourceLetters: params.sourceLetters,
+          },
+        });
+
+        return {
+          mergedIds: [idA, idB],
+          composition: createdDto,
+          midpoint: params.midpoint,
+          removedLinkIds: deletedLinks.map((l) => l.id),
+        };
+      });
+    });
+  } catch (error) {
+    console.error('Database executeRemnantCoalescence failed:', error);
+    return null;
   }
 }

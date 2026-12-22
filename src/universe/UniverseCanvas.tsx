@@ -33,6 +33,15 @@ import {
   analyzeTextEnergyDeterministic,
   getEnergyVisualProfile,
 } from './sentimentEnergy';
+import {
+  type LifecycleState,
+  getLifecycleMeta,
+  normalizeLifecycleState,
+} from './lifecycle';
+import {
+  type EmergentFieldSnapshot,
+  analyzeEmergentField,
+} from './emergentField';
 
 export type UniverseMode = 'explore' | 'inspect' | 'compose';
 export type ComposePhase = 'typing' | 'casting';
@@ -62,7 +71,14 @@ export interface UniversePhysicsBridge {
   applyPhysicsTick: (tick: PhysicsTickPayload) => void;
   getLiveCompositionPosition: (id: string) => [number, number, number] | null;
   getLiveCompositionDistortion: (id: string) => number;
+  getLiveCompositionLifecycle: (id: string) => LifecycleState;
+  getLiveCompositionTransformProgress: (id: string) => number;
   getLiveEntityPosition: (id: string) => [number, number, number] | null;
+  triggerConsumptionBurst: (
+    position: [number, number, number],
+    entityPosition?: [number, number, number]
+  ) => void;
+  triggerCoalesceBurst: (position: [number, number, number]) => void;
 }
 
 interface UniverseCanvasProps {
@@ -240,6 +256,12 @@ interface ConstellationSceneEntry {
   currentDistortion: number;
   targetDistortion: number;
   wasDistorted: boolean;
+  lifecycleState: LifecycleState;
+  transformProgress: number;
+  currentTransformProgress: number;
+  energy: number;
+  valenceMix: number;
+  kind: UniverseMessage['kind'];
   accent: UniverseMessage['accent'];
 }
 
@@ -256,6 +278,18 @@ interface DissolvingFragment {
   lines: THREE.LineSegments | null;
   bornAt: number;
   duration: number;
+}
+
+interface ConsumptionBurst {
+  group: THREE.Group;
+  ring: THREE.LineLoop;
+  ringMat: THREE.LineBasicMaterial;
+  particles: THREE.Points;
+  particleMat: THREE.PointsMaterial;
+  velocities: Float32Array;
+  bornAt: number;
+  duration: number;
+  mode: 'consume' | 'coalesce';
 }
 
 const STAR_POINT_VERTEX = `
@@ -730,6 +764,377 @@ export function UniverseCanvas(props: UniverseCanvasProps) {
     const constellationMap = new Map<string, ConstellationSceneEntry>();
     const clickableMeshes: THREE.Mesh[] = [];
     const distortionTintCol = new THREE.Color('#b692e8');
+    const transformTintCol = new THREE.Color('#e6d4ff');
+    const dormantTintCol = new THREE.Color('#6f7e9c');
+
+    const burstsGroup = new THREE.Group();
+    scene.add(burstsGroup);
+    const consumptionBursts: ConsumptionBurst[] = [];
+
+    const spawnConsumptionBurst = (
+      position: [number, number, number],
+      entityPosition?: [number, number, number]
+    ) => {
+      const burstGroup = new THREE.Group();
+      burstGroup.position.set(position[0], position[1], position[2]);
+
+      const ringSegs = 48;
+      const ringPos = new Float32Array(ringSegs * 3);
+      for (let i = 0; i < ringSegs; i++) {
+        const ang = (i / ringSegs) * Math.PI * 2;
+        ringPos[i * 3] = Math.cos(ang);
+        ringPos[i * 3 + 1] = Math.sin(ang);
+        ringPos[i * 3 + 2] = 0;
+      }
+      const ringGeo = new THREE.BufferGeometry();
+      ringGeo.setAttribute('position', new THREE.BufferAttribute(ringPos, 3));
+      const ringMat = new THREE.LineBasicMaterial({
+        color: 0xd8b8ff,
+        transparent: true,
+        opacity: 0.9,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+      const ring = new THREE.LineLoop(ringGeo, ringMat);
+      ring.scale.set(0.6, 0.6, 1);
+      burstGroup.add(ring);
+
+      const pCount = 56;
+      const pPos = new Float32Array(pCount * 3);
+      const pCol = new Float32Array(pCount * 3);
+      const pVel = new Float32Array(pCount * 3);
+      const jetAxis = new THREE.Vector3(0, 1, 0);
+      if (entityPosition) {
+        jetAxis
+          .set(
+            position[0] - entityPosition[0],
+            position[1] - entityPosition[1],
+            position[2] - entityPosition[2]
+          )
+          .normalize();
+        if (jetAxis.lengthSq() < 0.01) {
+          jetAxis.set(0, 1, 0);
+        }
+      }
+
+      const paletteHex = [0xe8dcff, 0xb893f4, 0x9ec6ff, 0xffffff];
+      const tmp = new THREE.Color();
+      for (let i = 0; i < pCount; i++) {
+        const theta = (i / pCount) * Math.PI * 2 + (i % 5) * 0.31;
+        const phi = Math.acos(1 - (2 * ((i * 37) % pCount + 0.5)) / pCount);
+        const speed = 2.6 + ((i * 53) % 100) / 24;
+        const isJet = i % 4 === 0;
+        let vx = Math.sin(phi) * Math.cos(theta) * speed;
+        let vy = Math.cos(phi) * speed;
+        let vz = Math.sin(phi) * Math.sin(theta) * speed;
+        if (isJet) {
+          const sign = i % 8 === 0 ? 1 : -1;
+          vx = vx * 0.4 + jetAxis.x * sign * speed * 1.45;
+          vy = vy * 0.4 + jetAxis.y * sign * speed * 1.45;
+          vz = vz * 0.4 + jetAxis.z * sign * speed * 1.45;
+        }
+        pPos[i * 3] = vx * 0.06;
+        pPos[i * 3 + 1] = vy * 0.06;
+        pPos[i * 3 + 2] = vz * 0.06;
+        pVel[i * 3] = vx;
+        pVel[i * 3 + 1] = vy;
+        pVel[i * 3 + 2] = vz;
+
+        tmp.setHex(paletteHex[i % paletteHex.length]);
+        pCol[i * 3] = tmp.r;
+        pCol[i * 3 + 1] = tmp.g;
+        pCol[i * 3 + 2] = tmp.b;
+      }
+
+      const pGeo = new THREE.BufferGeometry();
+      pGeo.setAttribute('position', new THREE.BufferAttribute(pPos, 3));
+      pGeo.setAttribute('color', new THREE.BufferAttribute(pCol, 3));
+      const particleMat = new THREE.PointsMaterial({
+        map: glowDiscTex,
+        vertexColors: true,
+        size: 1.05,
+        transparent: true,
+        opacity: 0.95,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        sizeAttenuation: true,
+      });
+      const particles = new THREE.Points(pGeo, particleMat);
+      burstGroup.add(particles);
+
+      burstsGroup.add(burstGroup);
+      consumptionBursts.push({
+        group: burstGroup,
+        ring,
+        ringMat,
+        particles,
+        particleMat,
+        velocities: pVel,
+        bornAt: clock.getElapsedTime(),
+        duration: 2.6,
+        mode: 'consume',
+      });
+    };
+
+    const spawnCoalesceBurst = (position: [number, number, number]) => {
+      const burstGroup = new THREE.Group();
+      burstGroup.position.set(position[0], position[1], position[2]);
+
+      const ringSegs = 48;
+      const ringPos = new Float32Array(ringSegs * 3);
+      for (let i = 0; i < ringSegs; i++) {
+        const ang = (i / ringSegs) * Math.PI * 2;
+        ringPos[i * 3] = Math.cos(ang);
+        ringPos[i * 3 + 1] = Math.sin(ang);
+        ringPos[i * 3 + 2] = 0;
+      }
+      const ringGeo = new THREE.BufferGeometry();
+      ringGeo.setAttribute('position', new THREE.BufferAttribute(ringPos, 3));
+      const ringMat = new THREE.LineBasicMaterial({
+        color: 0xf4dca8,
+        transparent: true,
+        opacity: 0.92,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+      const ring = new THREE.LineLoop(ringGeo, ringMat);
+      ring.scale.set(4.5, 4.5, 1);
+      burstGroup.add(ring);
+
+      const pCount = 42;
+      const pPos = new Float32Array(pCount * 3);
+      const pCol = new Float32Array(pCount * 3);
+      const pVel = new Float32Array(pCount * 3);
+      const paletteHex = [0xf5dfa8, 0xc7e2ff, 0x9ec6ff, 0xffffff];
+      const tmp = new THREE.Color();
+
+      for (let i = 0; i < pCount; i++) {
+        const theta = (i / pCount) * Math.PI * 2 + (i % 3) * 0.45;
+        const phi = Math.acos(1 - (2 * ((i * 29) % pCount + 0.5)) / pCount);
+        const startR = 3.2 + ((i * 37) % 100) / 40;
+        const x = Math.sin(phi) * Math.cos(theta) * startR;
+        const y = Math.cos(phi) * startR * 0.72;
+        const z = Math.sin(phi) * Math.sin(theta) * startR;
+        pPos[i * 3] = x;
+        pPos[i * 3 + 1] = y;
+        pPos[i * 3 + 2] = z;
+        // Converge gently inward with subtle orbital swirl
+        pVel[i * 3] = -x * 0.85 - z * 0.35;
+        pVel[i * 3 + 1] = -y * 0.85;
+        pVel[i * 3 + 2] = -z * 0.85 + x * 0.35;
+
+        tmp.setHex(paletteHex[i % paletteHex.length]);
+        pCol[i * 3] = tmp.r;
+        pCol[i * 3 + 1] = tmp.g;
+        pCol[i * 3 + 2] = tmp.b;
+      }
+
+      const pGeo = new THREE.BufferGeometry();
+      pGeo.setAttribute('position', new THREE.BufferAttribute(pPos, 3));
+      pGeo.setAttribute('color', new THREE.BufferAttribute(pCol, 3));
+      const particleMat = new THREE.PointsMaterial({
+        map: glowDiscTex,
+        vertexColors: true,
+        size: 0.95,
+        transparent: true,
+        opacity: 0.92,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        sizeAttenuation: true,
+      });
+      const particles = new THREE.Points(pGeo, particleMat);
+      burstGroup.add(particles);
+
+      burstsGroup.add(burstGroup);
+      consumptionBursts.push({
+        group: burstGroup,
+        ring,
+        ringMat,
+        particles,
+        particleMat,
+        velocities: pVel,
+        bornAt: clock.getElapsedTime(),
+        duration: 2.2,
+        mode: 'coalesce',
+      });
+    };
+
+    // === Stage 7 Collective Emergent Art Layer (Binary Corridor, Region Blooms, Harmonic Filaments, Bridge Energy Flow) ===
+    const emergentGroup = new THREE.Group();
+    scene.add(emergentGroup);
+
+    // A. Binary White Hole <-> Black Hole Curved Plasma Corridor (2 helical strands + 28 drifting energy motes)
+    const BIN_SEGS = 32;
+    const binStrandAPos = new Float32Array((BIN_SEGS + 1) * 3);
+    const binStrandBPos = new Float32Array((BIN_SEGS + 1) * 3);
+    const binStrandCols = new Float32Array((BIN_SEGS + 1) * 3);
+    const colWh = new THREE.Color('#f5dfb0');
+    const colMid = new THREE.Color('#8ebdf2');
+    const colBh = new THREE.Color('#a88bf0');
+    const tmpEmergentCol = new THREE.Color();
+    for (let i = 0; i <= BIN_SEGS; i++) {
+      const t = i / BIN_SEGS;
+      if (t < 0.5) {
+        tmpEmergentCol.copy(colWh).lerp(colMid, t * 2);
+      } else {
+        tmpEmergentCol.copy(colMid).lerp(colBh, (t - 0.5) * 2);
+      }
+      binStrandCols[i * 3] = tmpEmergentCol.r;
+      binStrandCols[i * 3 + 1] = tmpEmergentCol.g;
+      binStrandCols[i * 3 + 2] = tmpEmergentCol.b;
+    }
+    const binGeoA = new THREE.BufferGeometry();
+    binGeoA.setAttribute('position', new THREE.BufferAttribute(binStrandAPos, 3));
+    binGeoA.setAttribute('color', new THREE.BufferAttribute(binStrandCols, 3));
+    const binGeoB = new THREE.BufferGeometry();
+    binGeoB.setAttribute('position', new THREE.BufferAttribute(binStrandBPos, 3));
+    binGeoB.setAttribute('color', new THREE.BufferAttribute(binStrandCols.slice(), 3));
+    const binLineMat = new THREE.LineBasicMaterial({
+      vertexColors: true,
+      transparent: true,
+      opacity: 0,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const binLineA = new THREE.Line(binGeoA, binLineMat);
+    const binLineB = new THREE.Line(binGeoB, binLineMat);
+    binLineA.frustumCulled = false;
+    binLineB.frustumCulled = false;
+    emergentGroup.add(binLineA, binLineB);
+
+    const BIN_MOTES = 28;
+    const binMotePos = new Float32Array(BIN_MOTES * 3);
+    const binMoteCol = new Float32Array(BIN_MOTES * 3);
+    const binMoteGeo = new THREE.BufferGeometry();
+    binMoteGeo.setAttribute('position', new THREE.BufferAttribute(binMotePos, 3));
+    binMoteGeo.setAttribute('color', new THREE.BufferAttribute(binMoteCol, 3));
+    const binMoteMat = new THREE.PointsMaterial({
+      map: glowDiscTex,
+      vertexColors: true,
+      size: 0.72,
+      transparent: true,
+      opacity: 0,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      sizeAttenuation: true,
+    });
+    const binMotePoints = new THREE.Points(binMoteGeo, binMoteMat);
+    binMotePoints.frustumCulled = false;
+    emergentGroup.add(binMotePoints);
+
+    // B. Activity-Density Region Nebula Blooms (pool of 6 smoothly damped volumetric sprites)
+    const MAX_REGION_BLOOMS = 6;
+    const regionBlooms: Array<{
+      sprite: THREE.Sprite;
+      mat: THREE.SpriteMaterial;
+      targetColor: THREE.Color;
+    }> = [];
+    for (let i = 0; i < MAX_REGION_BLOOMS; i++) {
+      const mat = new THREE.SpriteMaterial({
+        map: glowDiscTex,
+        color: new THREE.Color('#7da8e6'),
+        transparent: true,
+        opacity: 0,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+      const sprite = new THREE.Sprite(mat);
+      sprite.scale.set(16, 16, 1);
+      emergentGroup.add(sprite);
+      regionBlooms.push({
+        sprite,
+        mat,
+        targetColor: new THREE.Color('#7da8e6'),
+      });
+    }
+
+    // C. Emergent Harmonic Proximity Filaments (up to 8 filaments * 12 segments each)
+    const MAX_FILAMENTS = 8;
+    const FIL_SUBSEGS = 12;
+    const harmonicPos = new Float32Array(MAX_FILAMENTS * FIL_SUBSEGS * 2 * 3);
+    const harmonicCol = new Float32Array(MAX_FILAMENTS * FIL_SUBSEGS * 2 * 3);
+    const harmonicGeo = new THREE.BufferGeometry();
+    harmonicGeo.setAttribute('position', new THREE.BufferAttribute(harmonicPos, 3));
+    harmonicGeo.setAttribute('color', new THREE.BufferAttribute(harmonicCol, 3));
+    harmonicGeo.setDrawRange(0, 0);
+    const harmonicMat = new THREE.LineBasicMaterial({
+      vertexColors: true,
+      transparent: true,
+      opacity: 0.16,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const harmonicLines = new THREE.LineSegments(harmonicGeo, harmonicMat);
+    harmonicLines.frustumCulled = false;
+    emergentGroup.add(harmonicLines);
+
+    // D. Energy-Flow Motes along Explicit Visitor Bridges (batched Points, up to 64 motes)
+    const MAX_BRIDGE_MOTES = 64;
+    const bridgeMotePos = new Float32Array(MAX_BRIDGE_MOTES * 3);
+    const bridgeMoteCol = new Float32Array(MAX_BRIDGE_MOTES * 3);
+    const bridgeMoteGeo = new THREE.BufferGeometry();
+    bridgeMoteGeo.setAttribute(
+      'position',
+      new THREE.BufferAttribute(bridgeMotePos, 3)
+    );
+    bridgeMoteGeo.setAttribute(
+      'color',
+      new THREE.BufferAttribute(bridgeMoteCol, 3)
+    );
+    bridgeMoteGeo.setDrawRange(0, 0);
+    const bridgeMoteMat = new THREE.PointsMaterial({
+      map: glowDiscTex,
+      vertexColors: true,
+      size: 0.58,
+      transparent: true,
+      opacity: 0.68,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      sizeAttenuation: true,
+    });
+    const bridgeMotePoints = new THREE.Points(bridgeMoteGeo, bridgeMoteMat);
+    bridgeMotePoints.frustumCulled = false;
+    emergentGroup.add(bridgeMotePoints);
+
+    let emergentFieldCache: EmergentFieldSnapshot = {
+      regions: [],
+      binaryCorridors: [],
+      harmonicFilaments: [],
+    };
+    let lastEmergentEvalMs = 0;
+
+    const recomputeEmergentField = () => {
+      const compInputs = Array.from(constellationMap.values()).map((e) => ({
+        id: e.id,
+        kind: e.kind,
+        position: [
+          e.basePosition.x,
+          e.basePosition.y,
+          e.basePosition.z,
+        ] as [number, number, number],
+        energy: e.energy,
+        valenceMix: e.valenceMix,
+        distortion: e.currentDistortion,
+        lifecycleState: e.lifecycleState,
+      }));
+      const entInputs = Array.from(entityMap.values()).map((v) => ({
+        id: v.id,
+        kind: v.kind,
+        name: v.name,
+        position: [
+          v.group.position.x,
+          v.group.position.y,
+          v.group.position.z,
+        ] as [number, number, number],
+        influenceRadius: v.influenceRadius,
+        eventHorizonRadius: v.eventHorizonRadius,
+      }));
+      const linkInputs = Array.from(linkMap.values()).map((l) => ({
+        sourceId: l.sourceId,
+        targetId: l.targetId,
+      }));
+      emergentFieldCache = analyzeEmergentField(compInputs, entInputs, linkInputs);
+    };
 
     // Level 3 Individual Glyph Focus Reticle & Highlight Overlay
     const glyphFocusGroup = new THREE.Group();
@@ -1044,6 +1449,12 @@ export function UniverseCanvas(props: UniverseCanvasProps) {
         currentDistortion: initDistortion,
         targetDistortion: initDistortion,
         wasDistorted: false,
+        lifecycleState: normalizeLifecycleState(msg.lifecycleState),
+        transformProgress: msg.transformProgress ?? 0,
+        currentTransformProgress: msg.transformProgress ?? 0,
+        energy: msg.energy ?? 0,
+        valenceMix: msg.valenceMix ?? 0,
+        kind: msg.kind ?? 'constellation',
         accent: msg.accent,
       };
     };
@@ -1216,10 +1627,20 @@ export function UniverseCanvas(props: UniverseCanvasProps) {
               existing.targetDistortion = msg.distortion;
             }
           }
+          if (msg.lifecycleState) {
+            existing.lifecycleState = normalizeLifecycleState(msg.lifecycleState);
+          }
+          if (typeof msg.transformProgress === 'number') {
+            existing.transformProgress = msg.transformProgress;
+          }
           continue;
         }
         const preservedPos = existing ? existing.basePosition.clone() : null;
         const preservedDist = existing ? existing.currentDistortion : null;
+        const preservedLifecycle = existing ? existing.lifecycleState : null;
+        const preservedTransform = existing
+          ? existing.currentTransformProgress
+          : null;
         if (existing) {
           universeGroup.remove(existing.group);
           disposeObject3D(existing.group);
@@ -1231,6 +1652,12 @@ export function UniverseCanvas(props: UniverseCanvasProps) {
         }
         if (preservedDist !== null) {
           entry.currentDistortion = preservedDist;
+        }
+        if (preservedLifecycle && !msg.lifecycleState) {
+          entry.lifecycleState = preservedLifecycle;
+        }
+        if (preservedTransform !== null) {
+          entry.currentTransformProgress = preservedTransform;
         }
         constellationMap.set(msg.id, entry);
         universeGroup.add(entry.group);
@@ -1806,7 +2233,7 @@ export function UniverseCanvas(props: UniverseCanvasProps) {
     const ro = new ResizeObserver(handleResize);
     ro.observe(container);
 
-    // Imperative zero-rerender bridge for 1.25 Hz authoritative server physics ticks
+    // Imperative zero-rerender bridge for 1.25 Hz authoritative server physics & lifecycle ticks
     if (physicsBridgeRef) {
       physicsBridgeRef.current = {
         applyPhysicsTick: (tick: PhysicsTickPayload) => {
@@ -1821,6 +2248,14 @@ export function UniverseCanvas(props: UniverseCanvasProps) {
               delta.position[2]
             );
             entry.targetDistortion = delta.distortion;
+            if (delta.lifecycleState) {
+              entry.lifecycleState = normalizeLifecycleState(
+                delta.lifecycleState
+              );
+            }
+            if (typeof delta.transformProgress === 'number') {
+              entry.transformProgress = delta.transformProgress;
+            }
           }
           for (let i = 0; i < tick.entities.length; i++) {
             const entDelta = tick.entities[i];
@@ -1846,6 +2281,14 @@ export function UniverseCanvas(props: UniverseCanvasProps) {
           const entry = constellationMap.get(id);
           return entry ? entry.currentDistortion : 0;
         },
+        getLiveCompositionLifecycle: (id: string) => {
+          const entry = constellationMap.get(id);
+          return entry ? entry.lifecycleState : 'active';
+        },
+        getLiveCompositionTransformProgress: (id: string) => {
+          const entry = constellationMap.get(id);
+          return entry ? entry.currentTransformProgress : 0;
+        },
         getLiveEntityPosition: (id: string) => {
           const vis = entityMap.get(id);
           if (!vis) return null;
@@ -1854,6 +2297,15 @@ export function UniverseCanvas(props: UniverseCanvasProps) {
             Number(vis.group.position.y.toFixed(2)),
             Number(vis.group.position.z.toFixed(2)),
           ];
+        },
+        triggerConsumptionBurst: (
+          position: [number, number, number],
+          entityPosition?: [number, number, number]
+        ) => {
+          spawnConsumptionBurst(position, entityPosition);
+        },
+        triggerCoalesceBurst: (position: [number, number, number]) => {
+          spawnCoalesceBurst(position);
         },
       };
     }
@@ -2144,18 +2596,52 @@ export function UniverseCanvas(props: UniverseCanvasProps) {
           3.2,
           dt
         );
+        entry.currentTransformProgress = THREE.MathUtils.damp(
+          entry.currentTransformProgress,
+          entry.lifecycleState === 'transforming' ? entry.transformProgress : 0,
+          3.6,
+          dt
+        );
 
         const dist = camera.position.distanceTo(entry.basePosition);
         const ep = entry.energyProfile;
+        const lcMeta = getLifecycleMeta(entry.lifecycleState);
+
+        // Smooth spiral compression when crossing an event horizon (recover cleanly if rescued)
+        const targetScale =
+          entry.lifecycleState === 'transforming'
+            ? Math.max(0.34, 1.0 - entry.currentTransformProgress * 0.66)
+            : 1.0;
+        const nextScale = THREE.MathUtils.damp(
+          entry.group.scale.x,
+          targetScale,
+          4.2,
+          dt
+        );
+        entry.group.scale.setScalar(nextScale);
+
+        const targetRoll =
+          entry.lifecycleState === 'transforming' && !prefersReducedMotion
+            ? entry.currentTransformProgress * 1.45
+            : 0;
+        entry.group.rotation.z = THREE.MathUtils.damp(
+          entry.group.rotation.z,
+          targetRoll,
+          3.8,
+          dt
+        );
 
         if (!prefersReducedMotion && draggingEntryId !== entry.id) {
           entry.group.position.x = entry.basePosition.x;
-          const floatAmp =
+          const baseAmp =
             ep.fluxDirection > 0 ? 0.16 : ep.fluxDirection < 0 ? 0.08 : 0.12;
+          const floatAmp =
+            entry.lifecycleState === 'dormant' ? baseAmp * 0.45 : baseAmp;
           entry.group.position.y =
             entry.basePosition.y +
             Math.sin(
-              elapsed * (0.42 * ep.pulseSpeed) + entry.basePosition.x * 0.3
+              elapsed * (0.42 * ep.pulseSpeed * lcMeta.pulseSpeed) +
+                entry.basePosition.x * 0.3
             ) *
               floatAmp;
           entry.group.position.z = entry.basePosition.z;
@@ -2267,33 +2753,76 @@ export function UniverseCanvas(props: UniverseCanvasProps) {
         const energyPulse = prefersReducedMotion
           ? 1.0
           : 1.0 +
-            Math.sin(elapsed * ep.pulseSpeed + entry.basePosition.z * 0.5) *
+            Math.sin(
+              elapsed * ep.pulseSpeed * lcMeta.pulseSpeed +
+                entry.basePosition.z * 0.5
+            ) *
               ep.pulseAmplitude *
               0.42;
 
+        let lifecycleWave = 1.0;
+        if (!prefersReducedMotion) {
+          if (entry.lifecycleState === 'forming') {
+            lifecycleWave = 1.0 + 0.14 * Math.sin(elapsed * 2.2 + entry.basePosition.x);
+          } else if (entry.lifecycleState === 'unstable') {
+            lifecycleWave = 0.92 + 0.16 * Math.sin(elapsed * 5.6 + entry.basePosition.x);
+          } else if (entry.lifecycleState === 'transforming') {
+            lifecycleWave =
+              1.12 +
+              entry.currentTransformProgress * 0.55 +
+              0.12 * Math.sin(elapsed * 8.2);
+          }
+        }
+
         entry.starMat.uniforms.uIntensity.value =
-          vs.starIntensity * ep.luminosityMultiplier * energyPulse * focusBoost;
-        entry.starMat.uniforms.uOpacity.value = 0.96 * modeFade;
+          vs.starIntensity *
+          ep.luminosityMultiplier *
+          lcMeta.starBrightness *
+          lifecycleWave *
+          energyPulse *
+          focusBoost;
+        entry.starMat.uniforms.uOpacity.value =
+          (entry.lifecycleState === 'dormant' ? 0.8 : 0.96) * modeFade;
         entry.haloMat.opacity =
           0.32 *
           vs.glowIntensity *
           ep.haloMultiplier *
+          lcMeta.starBrightness *
           (0.88 + 0.12 * energyPulse) *
           modeFade;
         entry.lineMat.opacity =
           vs.lineOpacity *
+          lcMeta.lineOpacityMul *
           (isSelected ? 0.95 : isHovered ? 0.88 : 0.7) *
           modeFade;
-        entry.lineMat.color
-          .copy(entry.baseLineColor)
-          .lerp(distortionTintCol, entry.currentDistortion * 0.65);
+
+        entry.lineMat.color.copy(entry.baseLineColor);
+        if (entry.lifecycleState === 'dormant') {
+          entry.lineMat.color.lerp(dormantTintCol, 0.42);
+        } else if (entry.lifecycleState === 'transforming') {
+          entry.lineMat.color.lerp(
+            transformTintCol,
+            0.48 + entry.currentTransformProgress * 0.44
+          );
+        } else if (entry.currentDistortion > 0.01) {
+          entry.lineMat.color.lerp(
+            distortionTintCol,
+            entry.currentDistortion * 0.65
+          );
+        }
 
         // Subtle dual-current halo hue shimmer for mixed-sentiment constellations
-        if (!prefersReducedMotion && ep.label === 'Dual Current') {
+        if (entry.lifecycleState === 'transforming') {
+          entry.haloMat.color
+            .copy(entry.baseHaloColor)
+            .lerp(transformTintCol, 0.55 + entry.currentTransformProgress * 0.4);
+        } else if (!prefersReducedMotion && ep.label === 'Dual Current') {
           const mixWave = 0.5 + 0.5 * Math.sin(elapsed * 1.15 + entry.basePosition.x);
           entry.haloMat.color
             .copy(entry.energyTintColor)
             .lerp(entry.secondaryTintColor, mixWave);
+        } else {
+          entry.haloMat.color.copy(entry.baseHaloColor);
         }
 
         // Animate subtle energy flux particles (buoyant rise vs gravitational spiral vs calm orbit)
@@ -2346,22 +2875,305 @@ export function UniverseCanvas(props: UniverseCanvasProps) {
         (entry.beaconSprite.material as THREE.SpriteMaterial).opacity =
           (isHovered ? 0.36 : 0.18) *
           ep.haloMultiplier *
+          lcMeta.starBrightness *
           farFactor *
           vs.glowIntensity *
           modeFade;
       }
 
-      // Keep celestial bridges dynamically aligned with moving constellations
+      // Animate Stage 6/7 Event-Horizon Consumption & Coalescence Bursts
+      for (let i = consumptionBursts.length - 1; i >= 0; i--) {
+        const b = consumptionBursts[i];
+        const progress = (elapsed - b.bornAt) / b.duration;
+        if (progress >= 1) {
+          burstsGroup.remove(b.group);
+          disposeObject3D(b.group);
+          consumptionBursts.splice(i, 1);
+          continue;
+        }
+        const eased = 1 - Math.pow(1 - progress, 3);
+        const fade = Math.pow(1 - progress, 1.45);
+        const ringScale =
+          b.mode === 'coalesce'
+            ? progress < 0.45
+              ? 4.4 - (progress / 0.45) * 3.6
+              : 0.8 + ((progress - 0.45) / 0.55) * 5.2
+            : 0.65 + eased * 11.5;
+        b.ring.scale.set(ringScale, ringScale, 1);
+        b.ring.quaternion.copy(camera.quaternion);
+        b.ringMat.opacity =
+          b.mode === 'coalesce'
+            ? Math.sin(progress * Math.PI) * 0.92
+            : fade * 0.88;
+
+        const pAttr = b.particles.geometry.getAttribute(
+          'position'
+        ) as THREE.BufferAttribute;
+        const pArr = pAttr.array as Float32Array;
+        const drag = Math.exp(-dt * (b.mode === 'coalesce' ? 0.9 : 1.35));
+        for (let k = 0; k < pArr.length; k += 3) {
+          b.velocities[k] *= drag;
+          b.velocities[k + 1] *= drag;
+          b.velocities[k + 2] *= drag;
+          pArr[k] += b.velocities[k] * dt;
+          pArr[k + 1] += b.velocities[k + 1] * dt;
+          pArr[k + 2] += b.velocities[k + 2] * dt;
+        }
+        pAttr.needsUpdate = true;
+        b.particleMat.opacity = fade * 0.96;
+        b.particleMat.size = 1.05 * (1 - progress * 0.45);
+      }
+
+      // === Stage 7 Collective Emergent Art Update (zero GC, throttled topology eval) ===
+      const evalNowMs = performance.now();
+      if (evalNowMs - lastEmergentEvalMs > 480) {
+        lastEmergentEvalMs = evalNowMs;
+        recomputeEmergentField();
+      }
+
+      // 7A. Binary White Hole <-> Black Hole Curved Plasma Corridor
+      const primaryCorridor = emergentFieldCache.binaryCorridors[0];
+      if (primaryCorridor) {
+        const whVis = entityMap.get(primaryCorridor.whiteHoleId);
+        const bhVis = entityMap.get(primaryCorridor.blackHoleId);
+        if (whVis && bhVis) {
+          _v3a.copy(whVis.group.position);
+          _v3b.copy(bhVis.group.position);
+          _v3c.copy(_v3b).sub(_v3a);
+          const span = Math.max(1, _v3c.length());
+          // Orthogonal basis vector for gentle helical plasma braid
+          _v3d.set(-_v3c.z, _v3c.y * 0.35 + 1.2, _v3c.x).normalize();
+
+          const swirlAmp = Math.min(2.4, span * 0.085) * (0.65 + primaryCorridor.tension * 0.55);
+          const phase = prefersReducedMotion ? 0 : elapsed * (0.9 + primaryCorridor.tension * 0.9);
+
+          for (let i = 0; i <= BIN_SEGS; i++) {
+            const t = i / BIN_SEGS;
+            const env = Math.sin(t * Math.PI);
+            const bx = THREE.MathUtils.lerp(_v3a.x, _v3b.x, t);
+            const by = THREE.MathUtils.lerp(_v3a.y, _v3b.y, t) + env * 1.6;
+            const bz = THREE.MathUtils.lerp(_v3a.z, _v3b.z, t);
+            const waveA = Math.sin(t * Math.PI * 3.0 - phase) * swirlAmp * env;
+            const waveB = Math.cos(t * Math.PI * 3.0 - phase) * swirlAmp * env;
+
+            binStrandAPos[i * 3] = bx + _v3d.x * waveA;
+            binStrandAPos[i * 3 + 1] = by + waveB * 0.45;
+            binStrandAPos[i * 3 + 2] = bz + _v3d.z * waveA;
+
+            binStrandBPos[i * 3] = bx - _v3d.x * waveA;
+            binStrandBPos[i * 3 + 1] = by - waveB * 0.45;
+            binStrandBPos[i * 3 + 2] = bz - _v3d.z * waveA;
+          }
+          binGeoA.attributes.position.needsUpdate = true;
+          binGeoB.attributes.position.needsUpdate = true;
+          binLineMat.opacity =
+            (0.08 + primaryCorridor.tension * 0.16) *
+            vs.lineOpacity *
+            modeFadeAll;
+
+          for (let i = 0; i < BIN_MOTES; i++) {
+            const baseT = i / BIN_MOTES;
+            const t = prefersReducedMotion
+              ? baseT
+              : (baseT + elapsed * (0.08 + primaryCorridor.tension * 0.1)) % 1;
+            const env = Math.sin(t * Math.PI);
+            const sign = i % 2 === 0 ? 1 : -1;
+            const waveA =
+              Math.sin(t * Math.PI * 3.0 - phase) * swirlAmp * env * sign;
+            const waveB =
+              Math.cos(t * Math.PI * 3.0 - phase) * swirlAmp * env * sign;
+            binMotePos[i * 3] =
+              THREE.MathUtils.lerp(_v3a.x, _v3b.x, t) + _v3d.x * waveA;
+            binMotePos[i * 3 + 1] =
+              THREE.MathUtils.lerp(_v3a.y, _v3b.y, t) + env * 1.6 + waveB * 0.45;
+            binMotePos[i * 3 + 2] =
+              THREE.MathUtils.lerp(_v3a.z, _v3b.z, t) + _v3d.z * waveA;
+
+            if (t < 0.5) {
+              tmpEmergentCol.copy(colWh).lerp(colMid, t * 2);
+            } else {
+              tmpEmergentCol.copy(colMid).lerp(colBh, (t - 0.5) * 2);
+            }
+            binMoteCol[i * 3] = tmpEmergentCol.r;
+            binMoteCol[i * 3 + 1] = tmpEmergentCol.g;
+            binMoteCol[i * 3 + 2] = tmpEmergentCol.b;
+          }
+          binMoteGeo.attributes.position.needsUpdate = true;
+          binMoteGeo.attributes.color.needsUpdate = true;
+          binMoteMat.opacity =
+            (0.24 + primaryCorridor.tension * 0.34) *
+            vs.glowIntensity *
+            modeFadeAll;
+        }
+      } else {
+        binLineMat.opacity = 0;
+        binMoteMat.opacity = 0;
+      }
+
+      // 7B. Activity-Density Region Volumetric Nebula Blooms
+      const activeRegions = emergentFieldCache.regions;
+      for (let i = 0; i < MAX_REGION_BLOOMS; i++) {
+        const slot = regionBlooms[i];
+        const reg = activeRegions[i];
+        if (reg) {
+          slot.sprite.position.x = THREE.MathUtils.damp(
+            slot.sprite.position.x,
+            reg.centroid[0],
+            2.2,
+            dt
+          );
+          slot.sprite.position.y = THREE.MathUtils.damp(
+            slot.sprite.position.y,
+            reg.centroid[1],
+            2.2,
+            dt
+          );
+          slot.sprite.position.z = THREE.MathUtils.damp(
+            slot.sprite.position.z,
+            reg.centroid[2],
+            2.2,
+            dt
+          );
+          const targetS = reg.radius * 2.15;
+          const nextS = THREE.MathUtils.damp(slot.sprite.scale.x, targetS, 2.2, dt);
+          slot.sprite.scale.set(nextS, nextS, 1);
+
+          slot.targetColor.set(reg.tintHex);
+          slot.mat.color.lerp(slot.targetColor, Math.min(1, dt * 2.5));
+          const breathe = prefersReducedMotion
+            ? 1
+            : 0.88 + 0.12 * Math.sin(elapsed * 0.45 + i * 1.7);
+          const targetOp =
+            (0.055 + reg.density * 0.085) *
+            breathe *
+            vs.atmosphere *
+            vs.glowIntensity *
+            modeFadeAll;
+          slot.mat.opacity = THREE.MathUtils.damp(slot.mat.opacity, targetOp, 2.5, dt);
+        } else {
+          slot.mat.opacity = THREE.MathUtils.damp(slot.mat.opacity, 0, 3.0, dt);
+        }
+      }
+
+      // 7C. Emergent Harmonic Proximity Filaments between resonant unlinked constellations
+      let harmVerts = 0;
+      const filaments = emergentFieldCache.harmonicFilaments;
+      for (let f = 0; f < filaments.length && f < MAX_FILAMENTS; f++) {
+        const fil = filaments[f];
+        const src = constellationMap.get(fil.sourceId);
+        const dst = constellationMap.get(fil.targetId);
+        if (!src || !dst) continue;
+        tmpEmergentCol.set(fil.tintHex);
+        const arch = 0.85 + Math.min(2.2, src.group.position.distanceTo(dst.group.position) * 0.11);
+        const mx = (src.group.position.x + dst.group.position.x) * 0.5;
+        const my = (src.group.position.y + dst.group.position.y) * 0.5 + arch;
+        const mz = (src.group.position.z + dst.group.position.z) * 0.5;
+
+        for (let s = 0; s < FIL_SUBSEGS; s++) {
+          const t0 = s / FIL_SUBSEGS;
+          const t1 = (s + 1) / FIL_SUBSEGS;
+          const it0 = 1 - t0;
+          const it1 = 1 - t1;
+          const fade0 = Math.sin(t0 * Math.PI) * fil.strength;
+          const fade1 = Math.sin(t1 * Math.PI) * fil.strength;
+
+          const baseIdx = harmVerts * 3;
+          harmonicPos[baseIdx] =
+            it0 * it0 * src.group.position.x + 2 * it0 * t0 * mx + t0 * t0 * dst.group.position.x;
+          harmonicPos[baseIdx + 1] =
+            it0 * it0 * src.group.position.y + 2 * it0 * t0 * my + t0 * t0 * dst.group.position.y;
+          harmonicPos[baseIdx + 2] =
+            it0 * it0 * src.group.position.z + 2 * it0 * t0 * mz + t0 * t0 * dst.group.position.z;
+          harmonicCol[baseIdx] = tmpEmergentCol.r * fade0;
+          harmonicCol[baseIdx + 1] = tmpEmergentCol.g * fade0;
+          harmonicCol[baseIdx + 2] = tmpEmergentCol.b * fade0;
+
+          harmonicPos[baseIdx + 3] =
+            it1 * it1 * src.group.position.x + 2 * it1 * t1 * mx + t1 * t1 * dst.group.position.x;
+          harmonicPos[baseIdx + 4] =
+            it1 * it1 * src.group.position.y + 2 * it1 * t1 * my + t1 * t1 * dst.group.position.y;
+          harmonicPos[baseIdx + 5] =
+            it1 * it1 * src.group.position.z + 2 * it1 * t1 * mz + t1 * t1 * dst.group.position.z;
+          harmonicCol[baseIdx + 3] = tmpEmergentCol.r * fade1;
+          harmonicCol[baseIdx + 4] = tmpEmergentCol.g * fade1;
+          harmonicCol[baseIdx + 5] = tmpEmergentCol.b * fade1;
+          harmVerts += 2;
+        }
+      }
+      harmonicGeo.setDrawRange(0, harmVerts);
+      if (harmVerts > 0) {
+        harmonicGeo.attributes.position.needsUpdate = true;
+        harmonicGeo.attributes.color.needsUpdate = true;
+      }
+      harmonicMat.opacity = 0.2 * vs.lineOpacity * modeFadeAll;
+
+      // Keep celestial bridges dynamically aligned with moving constellations + animate energy-flow motes
       if (linkMap.size > 0) {
         refreshLinkCurves();
       }
       const bridgeFade = curMode === 'compose' ? 0.08 : 1.0;
+      let bridgeMoteIdx = 0;
       for (const lEntry of linkMap.values()) {
         const touchesSelected =
           selId && (lEntry.sourceId === selId || lEntry.targetId === selId);
+        const src = constellationMap.get(lEntry.sourceId);
+        const dst = constellationMap.get(lEntry.targetId);
+        if (src && dst) {
+          const avgE = (src.energy + dst.energy) * 0.5;
+          if (avgE > 0.15) {
+            tmpEmergentCol.set('#ebd2a0');
+          } else if (avgE < -0.15) {
+            tmpEmergentCol.set('#b494f0');
+          } else {
+            tmpEmergentCol.set('#8eb8f0');
+          }
+          lEntry.mat.color.copy(tmpEmergentCol);
+
+          // Flow 3 luminous energy motes from higher-energy work to lower-energy work
+          const curveArr = (
+            lEntry.line.geometry.getAttribute('position') as THREE.BufferAttribute
+          ).array as Float32Array;
+          const dir = src.energy >= dst.energy ? 1 : -1;
+          const speed = 0.16 + Math.min(0.22, Math.abs(src.energy - dst.energy) * 0.24);
+          for (let m = 0; m < 3 && bridgeMoteIdx < MAX_BRIDGE_MOTES; m++) {
+            const rawT = prefersReducedMotion
+              ? (m + 0.5) / 3
+              : (m / 3 + elapsed * speed) % 1;
+            const t = dir > 0 ? rawT : 1 - rawT;
+            const segF = t * 24;
+            const i0 = Math.min(23, Math.floor(segF));
+            const frac = segF - i0;
+            const i1 = i0 + 1;
+            bridgeMotePos[bridgeMoteIdx * 3] = THREE.MathUtils.lerp(
+              curveArr[i0 * 3],
+              curveArr[i1 * 3],
+              frac
+            );
+            bridgeMotePos[bridgeMoteIdx * 3 + 1] = THREE.MathUtils.lerp(
+              curveArr[i0 * 3 + 1],
+              curveArr[i1 * 3 + 1],
+              frac
+            );
+            bridgeMotePos[bridgeMoteIdx * 3 + 2] = THREE.MathUtils.lerp(
+              curveArr[i0 * 3 + 2],
+              curveArr[i1 * 3 + 2],
+              frac
+            );
+            bridgeMoteCol[bridgeMoteIdx * 3] = tmpEmergentCol.r;
+            bridgeMoteCol[bridgeMoteIdx * 3 + 1] = tmpEmergentCol.g;
+            bridgeMoteCol[bridgeMoteIdx * 3 + 2] = tmpEmergentCol.b;
+            bridgeMoteIdx += 1;
+          }
+        }
         lEntry.mat.opacity =
-          (touchesSelected ? 0.56 : 0.24) * vs.lineOpacity * bridgeFade;
+          (touchesSelected ? 0.58 : 0.26) * vs.lineOpacity * bridgeFade;
       }
+      bridgeMoteGeo.setDrawRange(0, bridgeMoteIdx);
+      if (bridgeMoteIdx > 0) {
+        bridgeMoteGeo.attributes.position.needsUpdate = true;
+        bridgeMoteGeo.attributes.color.needsUpdate = true;
+      }
+      bridgeMoteMat.opacity = 0.65 * vs.glowIntensity * bridgeFade;
 
       // Update Level 3 Glyph Focus Reticle world position & billboard orientation
       if (glyphFocusGroup.visible && selId && selGlyphIdx !== null) {
@@ -2503,12 +3315,22 @@ export function UniverseCanvas(props: UniverseCanvasProps) {
                 entry.currentDistortion > 0.12
                   ? ` · Tidal ${Math.round(entry.currentDistortion * 100)}%`
                   : '';
+              const lcCue =
+                entry.lifecycleState === 'transforming'
+                  ? ' · Event Horizon'
+                  : entry.lifecycleState === 'unstable'
+                    ? ' · Unstable'
+                    : entry.lifecycleState === 'dormant'
+                      ? ' · Dormant'
+                      : entry.lifecycleState === 'forming'
+                        ? ' · Forming'
+                        : '';
               const linkHint =
                 linking && selId && selId !== msg.id
                   ? 'Click to toggle bridge'
                   : msg.kind === 'loose_glyph'
-                    ? `${clusterName} · Loose Glyph · ${entry.energyProfile.label}${distCue}`
-                    : `${clusterName} · ${entry.energyProfile.label}${distCue}`;
+                    ? `${clusterName} · Loose Glyph · ${entry.energyProfile.label}${lcCue}${distCue}`
+                    : `${clusterName} · ${entry.energyProfile.label}${lcCue}${distCue}`;
               nextLabels.push({
                 id: `hover-${msg.id}`,
                 x: proj.x,
@@ -2610,6 +3432,7 @@ export function UniverseCanvas(props: UniverseCanvasProps) {
         'webglcontextrestored',
         onContextRestored
       );
+      consumptionBursts.length = 0;
       disposeObject3D(scene);
       starFilledTex.dispose();
       starHollowTex.dispose();

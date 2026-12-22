@@ -83,15 +83,28 @@ import {
   getSentimentDisplayLabel,
   normalizeEnergyReading,
 } from '../universe/sentimentEnergy';
+import {
+  type LifecycleState,
+  getLifecycleMeta,
+  normalizeLifecycleState,
+} from '../universe/lifecycle';
+import {
+  type EmergentRegion,
+  analyzeEmergentField,
+  getPolarityDisplayLabel,
+} from '../universe/emergentField';
 import { AstronymicAlphabetDrawer } from '../universe/AstronymicAlphabetDrawer';
 import {
+  ArchivedComposition,
   CompositionHistoryEvent,
+  UniverseArchiveEvent,
   VisitorIdentity,
   claimAnonymousWork,
   clearInMemoryVisitorToken,
   connectUniverseSocket,
   fetchCompositionHistory,
   fetchSharedUniverse,
+  fetchUniverseArchive,
   getInMemoryVisitorToken,
   importLocalCompositions,
   initVisitorSession,
@@ -100,6 +113,7 @@ import {
   refineCompositionEnergy,
   removeSharedComposition,
   reportCompositionAbuse,
+  restoreArchivedComposition,
   setSharedLock,
   toggleSharedLink,
   updateAttributionAlias,
@@ -168,6 +182,9 @@ export function AstronymicView({
   );
   const [selectedEntityId, setSelectedEntityId] = useState<string | null>(null);
   const [selectedLiveDistortion, setSelectedLiveDistortion] = useState(0);
+  const [selectedLiveLifecycle, setSelectedLiveLifecycle] =
+    useState<LifecycleState>('active');
+  const [selectedTransformProgress, setSelectedTransformProgress] = useState(0);
   const [selectedGlyphIndex, setSelectedGlyphIndex] = useState<number | null>(
     null
   );
@@ -191,8 +208,18 @@ export function AstronymicView({
   // Contextual overlays & dock state
   const [showSearch, setShowSearch] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
-  const [searchFilter, setSearchFilter] = useState<'all' | 'mine' | 'glyphs'>(
-    'all'
+  const [searchFilter, setSearchFilter] = useState<
+    'all' | 'mine' | 'glyphs' | 'archive'
+  >('all');
+  const [archiveConsumed, setArchiveConsumed] = useState<ArchivedComposition[]>(
+    []
+  );
+  const [archiveEvents, setArchiveEvents] = useState<UniverseArchiveEvent[]>(
+    []
+  );
+  const [isLoadingArchive, setIsLoadingArchive] = useState(false);
+  const [restoringArchiveId, setRestoringArchiveId] = useState<string | null>(
+    null
   );
   const [showAlphabet, setShowAlphabet] = useState(false);
   const [showAppearance, setShowAppearance] = useState(false);
@@ -248,6 +275,8 @@ export function AstronymicView({
   );
   const glyphPatchTimersRef = useRef<Record<string, number>>({});
   const isSharedSyncedRef = useRef(false);
+  const showSearchRef = useRef(false);
+  const searchFilterRef = useRef<'all' | 'mine' | 'glyphs' | 'archive'>('all');
 
   useEffect(() => {
     visitorRef.current = visitor;
@@ -260,6 +289,30 @@ export function AstronymicView({
   useEffect(() => {
     isSharedSyncedRef.current = isSharedSynced;
   }, [isSharedSynced]);
+
+  useEffect(() => {
+    showSearchRef.current = showSearch;
+  }, [showSearch]);
+
+  useEffect(() => {
+    searchFilterRef.current = searchFilter;
+  }, [searchFilter]);
+
+  const loadArchive = useCallback(async () => {
+    setIsLoadingArchive(true);
+    const res = await fetchUniverseArchive();
+    setIsLoadingArchive(false);
+    if (res.ok && res.data) {
+      setArchiveConsumed(res.data.consumed);
+      setArchiveEvents(res.data.events);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (showSearch && searchFilter === 'archive') {
+      void loadArchive();
+    }
+  }, [showSearch, searchFilter, loadArchive]);
 
   const showNotice = useCallback((text: string) => {
     setNotice(text);
@@ -424,6 +477,89 @@ export function AstronymicView({
           showNotice('This constellation was removed by its creator.');
         }
       },
+      onCompositionConsumed: (ev) => {
+        if (!active) return;
+        physicsBridgeRef.current?.triggerConsumptionBurst(
+          ev.position,
+          ev.entityPosition
+        );
+        setMessages((prev) => {
+          const remaining = prev.filter((m) => m.id !== ev.consumedId);
+          const existingIds = new Set(remaining.map((m) => m.id));
+          const freshRemnants = ev.remnants.filter(
+            (r) => !existingIds.has(r.id)
+          );
+          return freshRemnants.length > 0
+            ? [...freshRemnants, ...remaining]
+            : remaining;
+        });
+        const removedLinks = new Set(ev.removedLinkIds);
+        setLinks((prev) =>
+          prev.filter(
+            (l) =>
+              !removedLinks.has(l.id) &&
+              l.sourceId !== ev.consumedId &&
+              l.targetId !== ev.consumedId
+          )
+        );
+        if (selectedMessageIdRef.current === ev.consumedId) {
+          setMode('explore');
+          setSelectedMessageId(null);
+          setSelectedGlyphIndex(null);
+          setIsMovingSelected(false);
+          setIsLinkingMode(false);
+        }
+        const remNote =
+          ev.remnants.length > 0
+            ? ` ${ev.remnants.length} remnant ${ev.remnants.length === 1 ? 'glyph' : 'glyphs'} emerged.`
+            : '';
+        showNotice(
+          `"${ev.title}" crossed ${ev.entityName}'s horizon — preserved in the Archive.${remNote}`
+        );
+        if (showSearchRef.current && searchFilterRef.current === 'archive') {
+          void loadArchive();
+        }
+      },
+      onCompositionCoalesced: (ev) => {
+        if (!active) return;
+        physicsBridgeRef.current?.triggerCoalesceBurst(ev.midpoint);
+        const mergedSet = new Set(ev.mergedIds);
+        setMessages((prev) => {
+          const remaining = prev.filter((m) => !mergedSet.has(m.id));
+          if (remaining.some((m) => m.id === ev.composition.id)) {
+            return remaining.map((m) =>
+              m.id === ev.composition.id
+                ? { ...ev.composition, discovered: m.discovered }
+                : m
+            );
+          }
+          return [ev.composition, ...remaining];
+        });
+        const removedLinks = new Set(ev.removedLinkIds);
+        setLinks((prev) =>
+          prev.filter(
+            (l) =>
+              !removedLinks.has(l.id) &&
+              !mergedSet.has(l.sourceId) &&
+              !mergedSet.has(l.targetId)
+          )
+        );
+        if (
+          selectedMessageIdRef.current &&
+          mergedSet.has(selectedMessageIdRef.current)
+        ) {
+          setSelectedMessageId(ev.composition.id);
+          setSelectedGlyphIndex(null);
+          setIsMovingSelected(false);
+          setIsLinkingMode(false);
+        }
+        showNotice(
+          `"${ev.composition.title}" coalesced spontaneously from drifting glyphs.`
+        );
+        if (showSearchRef.current && searchFilterRef.current === 'archive') {
+          void loadArchive();
+        }
+      },
       onLinkCreated: (link) => {
         if (!active) return;
         setLinks((prev) =>
@@ -445,6 +581,18 @@ export function AstronymicView({
             setSelectedLiveDistortion((prev) =>
               Math.abs(prev - nextPct) >= 0.01 ? nextPct : prev
             );
+            if (delta.lifecycleState) {
+              const nextState = normalizeLifecycleState(delta.lifecycleState);
+              setSelectedLiveLifecycle((prev) =>
+                prev !== nextState ? nextState : prev
+              );
+            }
+            if (typeof delta.transformProgress === 'number') {
+              const nextTp = Math.round(delta.transformProgress * 100) / 100;
+              setSelectedTransformProgress((prev) =>
+                Math.abs(prev - nextTp) >= 0.02 ? nextTp : prev
+              );
+            }
           }
         }
       },
@@ -480,7 +628,7 @@ export function AstronymicView({
         window.clearTimeout(t)
       );
     };
-  }, [applySharedSnapshot, showNotice]);
+  }, [applySharedSnapshot, showNotice, loadArchive]);
 
   // Only persist local fallback storage when disconnected from shared universe
   useEffect(() => {
@@ -498,6 +646,35 @@ export function AstronymicView({
   useEffect(() => {
     saveVisualSettings(visualSettings);
   }, [visualSettings]);
+
+  // Press 'H' outside text fields to toggle unobstructed gallery contemplation
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (
+        event.metaKey ||
+        event.ctrlKey ||
+        event.altKey ||
+        event.key.toLowerCase() !== 'h'
+      ) {
+        return;
+      }
+      if (mode === 'compose') return;
+      const target = event.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      event.preventDefault();
+      setDockCollapsed((prev) => !prev);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [mode]);
 
   const flyCamera = useCallback(
     (position: [number, number, number], target: [number, number, number]) => {
@@ -519,15 +696,32 @@ export function AstronymicView({
   useEffect(() => {
     if (!selectedMessageId) {
       setSelectedLiveDistortion(0);
+      setSelectedLiveLifecycle('active');
+      setSelectedTransformProgress(0);
       return;
     }
+    const msg = messages.find((m) => m.id === selectedMessageId);
     const live =
       physicsBridgeRef.current?.getLiveCompositionDistortion(
         selectedMessageId
       ) ??
-      messages.find((m) => m.id === selectedMessageId)?.distortion ??
+      msg?.distortion ??
       0;
     setSelectedLiveDistortion(Math.round(live * 100) / 100);
+
+    const liveState =
+      physicsBridgeRef.current?.getLiveCompositionLifecycle(
+        selectedMessageId
+      ) ?? normalizeLifecycleState(msg?.lifecycleState);
+    setSelectedLiveLifecycle(liveState);
+
+    const liveTp =
+      physicsBridgeRef.current?.getLiveCompositionTransformProgress(
+        selectedMessageId
+      ) ??
+      msg?.transformProgress ??
+      0;
+    setSelectedTransformProgress(Math.round(liveTp * 100) / 100);
   }, [selectedMessageId, messages]);
 
   const selectedGeometry = useMemo(() => {
@@ -709,6 +903,31 @@ export function AstronymicView({
     },
     [
       celestialEntities,
+      isMovingSelected,
+      selectedMessageId,
+      flushPendingPositionAndReleaseLock,
+      flyCamera,
+    ]
+  );
+
+  const handleFocusRegion = useCallback(
+    (region: EmergentRegion) => {
+      if (isMovingSelected && selectedMessageId) {
+        flushPendingPositionAndReleaseLock(selectedMessageId);
+      }
+      setMode('explore');
+      setSelectedMessageId(null);
+      setSelectedEntityId(null);
+      setSelectedGlyphIndex(null);
+      setIsMovingSelected(false);
+      setIsLinkingMode(false);
+      setShowSearch(false);
+      setShowIdentity(false);
+      const [cx, cy, cz] = region.centroid;
+      const viewDist = Math.max(18, region.radius * 1.95);
+      flyCamera([cx, cy + 4.5, cz + viewDist], [cx, cy, cz]);
+    },
+    [
       isMovingSelected,
       selectedMessageId,
       flushPendingPositionAndReleaseLock,
@@ -1480,6 +1699,33 @@ export function AstronymicView({
     }
   };
 
+  const handleRestoreArchived = async (id: string) => {
+    if (restoringArchiveId) return;
+    setRestoringArchiveId(id);
+    await ensureVisitor();
+    const res = await restoreArchivedComposition(id);
+    setRestoringArchiveId(null);
+    if (!res.ok || !res.data?.composition) {
+      showNotice(res.error ?? 'Could not restore archived constellation.');
+      return;
+    }
+    const restored = { ...res.data.composition, discovered: true };
+    setMessages((prev) =>
+      prev.some((m) => m.id === restored.id)
+        ? prev.map((m) => (m.id === restored.id ? restored : m))
+        : [restored, ...prev]
+    );
+    setArchiveConsumed((prev) => prev.filter((item) => item.id !== id));
+    setShowSearch(false);
+    setSelectedMessageId(restored.id);
+    setSelectedEntityId(null);
+    setSelectedGlyphIndex(null);
+    setMode('inspect');
+    setDockCollapsed(false);
+    frameConstellation(restored);
+    showNotice(`"${restored.title}" restored to open space — forming anew.`);
+  };
+
   const handleToggleReveal = (id: string) => {
     setRevealedIds((prev) => {
       const next = new Set(prev);
@@ -1676,6 +1922,11 @@ export function AstronymicView({
     }
     return count;
   }, [selectedEntity, messages]);
+
+  const emergentField = useMemo(
+    () => analyzeEmergentField(messages, celestialEntities, links),
+    [messages, celestialEntities, links]
+  );
 
   return (
     <div className="relative w-full h-[calc(100vh-56px)] min-h-[540px] bg-[#04060b] overflow-hidden">
@@ -2071,7 +2322,7 @@ export function AstronymicView({
           </div>
 
           <div className="px-3 py-2 border-b border-[#bacce8]/10 flex items-center justify-between text-xs">
-            <div className="inline-flex gap-1">
+            <div className="inline-flex flex-wrap gap-1">
               <button
                 type="button"
                 onClick={() => setSearchFilter('all')}
@@ -2106,97 +2357,284 @@ export function AstronymicView({
               >
                 Glyphs ({messages.filter((m) => m.kind === 'loose_glyph').length})
               </button>
+              {isSharedSynced && (
+                <button
+                  type="button"
+                  onClick={() => setSearchFilter('archive')}
+                  className={`px-2 py-0.5 cursor-pointer transition-colors ${
+                    searchFilter === 'archive'
+                      ? 'text-[#f0eee9] bg-[#1a253d]'
+                      : 'text-[#9aa6bc] hover:text-[#f0eee9]'
+                  }`}
+                >
+                  Archive
+                  {archiveConsumed.length > 0
+                    ? ` (${archiveConsumed.length})`
+                    : ''}
+                </button>
+              )}
             </div>
           </div>
 
-          {celestialEntities.length > 0 && !searchQuery.trim() && (
-            <div className="border-b border-[#bacce8]/14 bg-[#070b15]">
-              <div className="px-3.5 pt-2 pb-1 text-[10px] font-mono uppercase tracking-wider text-[#78859d]">
-                Celestial Phenomena
+          {searchFilter !== 'archive' &&
+            celestialEntities.length > 0 &&
+            !searchQuery.trim() && (
+              <div className="border-b border-[#bacce8]/14 bg-[#070b15]">
+                <div className="px-3.5 pt-2 pb-1 text-[10px] font-mono uppercase tracking-wider text-[#78859d]">
+                  Celestial Phenomena
+                </div>
+                <div className="divide-y divide-[#bacce8]/8">
+                  {celestialEntities.map((ent) => {
+                    const isWhite = ent.kind === 'white_hole';
+                    return (
+                      <button
+                        key={ent.id}
+                        type="button"
+                        onClick={() => handleSelectEntity(ent.id)}
+                        className={`w-full px-3.5 py-2 text-left hover:bg-[#141d31] transition-colors cursor-pointer flex items-center justify-between gap-3 ${
+                          selectedEntityId === ent.id ? 'bg-[#141d31]' : ''
+                        }`}
+                      >
+                        <div className="min-w-0">
+                          <div className="font-display text-xs font-medium text-[#f0eee9] truncate">
+                            {ent.name}
+                          </div>
+                          <div className="text-[11px] text-[#9aa6bc] mt-0.5 truncate">
+                            {isWhite
+                              ? 'White Hole · Radiant Outflow'
+                              : 'Black Hole · Gravitational Well'}
+                          </div>
+                        </div>
+                        <span
+                          className="w-2 h-2 shrink-0"
+                          style={{
+                            backgroundColor: isWhite ? '#f5e2ba' : '#a88cf0',
+                          }}
+                          aria-hidden="true"
+                        />
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
-              <div className="divide-y divide-[#bacce8]/8">
-                {celestialEntities.map((ent) => {
-                  const isWhite = ent.kind === 'white_hole';
+            )}
+
+          {searchFilter !== 'archive' &&
+            emergentField.regions.length > 0 &&
+            !searchQuery.trim() && (
+              <div className="border-b border-[#bacce8]/14 bg-[#070b15]">
+                <div className="px-3.5 pt-2 pb-1 text-[10px] font-mono uppercase tracking-wider text-[#78859d]">
+                  Emergent Formations
+                </div>
+                <div className="divide-y divide-[#bacce8]/8">
+                  {emergentField.regions.map((region) => (
+                    <button
+                      key={region.id}
+                      type="button"
+                      onClick={() => handleFocusRegion(region)}
+                      className="w-full px-3.5 py-2 text-left hover:bg-[#141d31] transition-colors cursor-pointer flex items-center justify-between gap-3"
+                    >
+                      <div className="min-w-0">
+                        <div className="font-display text-xs font-medium text-[#f0eee9] truncate">
+                          {region.name}
+                        </div>
+                        <div className="text-[11px] text-[#9aa6bc] mt-0.5 truncate">
+                          {region.memberIds.length} works ·{' '}
+                          {getPolarityDisplayLabel(region.dominantPolarity)}
+                        </div>
+                      </div>
+                      <span
+                        className="w-2 h-2 shrink-0"
+                        style={{ backgroundColor: region.tintHex }}
+                        aria-hidden="true"
+                      />
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+          {searchFilter === 'archive' ? (
+            <div className="overflow-y-auto flex-1">
+              <div className="px-3.5 py-2 border-b border-[#bacce8]/10 flex items-center justify-between text-[11px]">
+                <span className="font-mono uppercase tracking-wider text-[#78859d]">
+                  Transformed &amp; Archived Works
+                </span>
+                <button
+                  type="button"
+                  disabled={isLoadingArchive}
+                  onClick={() => void loadArchive()}
+                  className="font-mono text-[#9aa6bc] hover:text-[#f0eee9] disabled:opacity-40 cursor-pointer"
+                >
+                  {isLoadingArchive ? 'Loading...' : 'Refresh'}
+                </button>
+              </div>
+
+              {isLoadingArchive && archiveConsumed.length === 0 ? (
+                <div className="px-4 py-6 text-center text-xs text-[#657087]">
+                  Reading universe memory...
+                </div>
+              ) : (
+                <>
+                  {(() => {
+                    const q = searchQuery.trim().toLowerCase();
+                    const visibleConsumed = archiveConsumed.filter((item) => {
+                      if (!q) return true;
+                      return (
+                        item.title.toLowerCase().includes(q) ||
+                        (item.authorAlias &&
+                          item.authorAlias.toLowerCase().includes(q)) ||
+                        (item.consumedByName &&
+                          item.consumedByName.toLowerCase().includes(q))
+                      );
+                    });
+
+                    if (visibleConsumed.length === 0) {
+                      return (
+                        <div className="px-4 py-5 text-center text-xs text-[#657087]">
+                          {q
+                            ? 'No archived works match your search.'
+                            : 'No constellations have crossed an event horizon yet. Every transformed work is preserved here for recovery.'}
+                        </div>
+                      );
+                    }
+
+                    return (
+                      <div className="divide-y divide-[#bacce8]/10">
+                        {visibleConsumed.map((item) => {
+                          const cl = UNIVERSE_CLUSTERS.find(
+                            (c) => c.id === item.cluster
+                          );
+                          return (
+                            <div
+                              key={item.id}
+                              className="px-3.5 py-2.5 flex items-center justify-between gap-3"
+                            >
+                              <div className="min-w-0">
+                                <div className="font-display text-xs font-medium text-[#f0eee9] truncate">
+                                  {item.title}
+                                </div>
+                                <div className="text-[11px] text-[#9aa6bc] mt-0.5 truncate">
+                                  <span>
+                                    {item.consumedByName
+                                      ? `Crossed ${item.consumedByName}`
+                                      : cl?.name ?? 'Archived'}
+                                  </span>
+                                  <span aria-hidden="true"> · </span>
+                                  <span className="font-mono tabular-nums">
+                                    {formatDate(item.archivedAt)}
+                                  </span>
+                                </div>
+                              </div>
+                              <button
+                                type="button"
+                                disabled={restoringArchiveId === item.id}
+                                onClick={() => void handleRestoreArchived(item.id)}
+                                className="px-2.5 py-1 text-[11px] font-medium bg-[#141d31] border border-[#bacce8]/22 text-[#d5dfef] hover:text-[#f0eee9] hover:border-[#7da8e6]/60 disabled:opacity-40 transition-colors cursor-pointer shrink-0"
+                              >
+                                {restoringArchiveId === item.id
+                                  ? 'Restoring...'
+                                  : 'Restore'}
+                              </button>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    );
+                  })()}
+
+                  {archiveEvents.length > 0 && (
+                    <div className="border-t border-[#bacce8]/14 bg-[#070b15]">
+                      <div className="px-3.5 pt-2.5 pb-1.5 text-[10px] font-mono uppercase tracking-wider text-[#78859d]">
+                        Universe Memory Ledger
+                      </div>
+                      <div className="divide-y divide-[#bacce8]/8">
+                        {archiveEvents.slice(0, 12).map((ev) => (
+                          <div
+                            key={ev.id}
+                            className="px-3.5 py-2 flex items-start justify-between gap-2 text-[11px]"
+                          >
+                            <div className="min-w-0">
+                              <div className="text-[#e3ebf8] truncate">
+                                {ev.title}
+                              </div>
+                              <div className="text-[10px] text-[#8d99b0] truncate">
+                                {ev.detail}
+                              </div>
+                            </div>
+                            <span className="font-mono text-[10px] text-[#78859d] tabular-nums shrink-0">
+                              {formatDate(ev.occurredAt)}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </>
+              )}
+            </div>
+          ) : (
+            <div className="overflow-y-auto divide-y divide-[#bacce8]/10">
+              {filteredMessages.length === 0 ? (
+                <div className="px-4 py-6 text-center text-xs text-[#657087]">
+                  No matching celestial objects found.
+                </div>
+              ) : (
+                filteredMessages.map((msg) => {
+                  const cl = UNIVERSE_CLUSTERS.find(
+                    (c) => c.id === msg.cluster
+                  );
+                  const isRevealed =
+                    isOwnedByCurrentVisitor(msg) || revealedIds.has(msg.id);
+                  const lcState = normalizeLifecycleState(msg.lifecycleState);
+                  const lcNote =
+                    lcState === 'transforming'
+                      ? ' · Horizon'
+                      : lcState === 'unstable'
+                        ? ' · Unstable'
+                        : lcState === 'dormant'
+                          ? ' · Dormant'
+                          : '';
                   return (
                     <button
-                      key={ent.id}
+                      key={msg.id}
                       type="button"
-                      onClick={() => handleSelectEntity(ent.id)}
-                      className={`w-full px-3.5 py-2 text-left hover:bg-[#141d31] transition-colors cursor-pointer flex items-center justify-between gap-3 ${
-                        selectedEntityId === ent.id ? 'bg-[#141d31]' : ''
+                      onClick={() => handleSelectMessage(msg.id)}
+                      className={`w-full px-3.5 py-2.5 text-left hover:bg-[#141d31] transition-colors cursor-pointer flex items-center justify-between gap-3 ${
+                        selectedMessageId === msg.id ? 'bg-[#141d31]' : ''
                       }`}
                     >
                       <div className="min-w-0">
                         <div className="font-display text-xs font-medium text-[#f0eee9] truncate">
-                          {ent.name}
+                          {msg.title}
                         </div>
-                        <div className="text-[11px] text-[#9aa6bc] mt-0.5 truncate">
-                          {isWhite
-                            ? 'White Hole · Radiant Outflow'
-                            : 'Black Hole · Gravitational Well'}
+                        <div className="text-[11px] text-[#9aa6bc] flex items-center gap-1.5 mt-0.5 truncate">
+                          <span>{cl?.name ?? 'Space'}</span>
+                          <span aria-hidden="true">·</span>
+                          <span className="font-mono">
+                            {isRevealed
+                              ? msg.text
+                              : msg.kind === 'loose_glyph'
+                                ? '1 loose glyph'
+                                : `${splitAstronymicWords(msg.text).join('').length} stars`}
+                            {lcNote}
+                          </span>
                         </div>
                       </div>
                       <span
                         className="w-2 h-2 shrink-0"
                         style={{
-                          backgroundColor: isWhite ? '#f5e2ba' : '#a88cf0',
+                          backgroundColor:
+                            STAR_ACCENT_PALETTE[msg.accent].swatch,
                         }}
                         aria-hidden="true"
                       />
                     </button>
                   );
-                })}
-              </div>
+                })
+              )}
             </div>
           )}
-
-          <div className="overflow-y-auto divide-y divide-[#bacce8]/10">
-            {filteredMessages.length === 0 ? (
-              <div className="px-4 py-6 text-center text-xs text-[#657087]">
-                No matching celestial objects found.
-              </div>
-            ) : (
-              filteredMessages.map((msg) => {
-                const cl = UNIVERSE_CLUSTERS.find((c) => c.id === msg.cluster);
-                const isRevealed =
-                  isOwnedByCurrentVisitor(msg) || revealedIds.has(msg.id);
-                return (
-                  <button
-                    key={msg.id}
-                    type="button"
-                    onClick={() => handleSelectMessage(msg.id)}
-                    className={`w-full px-3.5 py-2.5 text-left hover:bg-[#141d31] transition-colors cursor-pointer flex items-center justify-between gap-3 ${
-                      selectedMessageId === msg.id ? 'bg-[#141d31]' : ''
-                    }`}
-                  >
-                    <div className="min-w-0">
-                      <div className="font-display text-xs font-medium text-[#f0eee9] truncate">
-                        {msg.title}
-                      </div>
-                      <div className="text-[11px] text-[#9aa6bc] flex items-center gap-1.5 mt-0.5 truncate">
-                        <span>{cl?.name ?? 'Space'}</span>
-                        <span aria-hidden="true">·</span>
-                        <span className="font-mono">
-                          {isRevealed
-                            ? msg.text
-                            : msg.kind === 'loose_glyph'
-                              ? '1 loose glyph'
-                              : `${splitAstronymicWords(msg.text).join('').length} stars`}
-                        </span>
-                      </div>
-                    </div>
-                    <span
-                      className="w-2 h-2 shrink-0"
-                      style={{
-                        backgroundColor: STAR_ACCENT_PALETTE[msg.accent].swatch,
-                      }}
-                      aria-hidden="true"
-                    />
-                  </button>
-                );
-              })
-            )}
-          </div>
         </div>
       )}
 
@@ -2835,6 +3273,29 @@ export function AstronymicView({
                           </span>
                         </>
                       )}
+                      <span
+                        aria-hidden="true"
+                        className="text-xs text-[#657087]"
+                      >
+                        ·
+                      </span>
+                      <span
+                        className="inline-flex items-center gap-1.5 text-xs font-mono text-[#c9d3e6]"
+                        title={getLifecycleMeta(selectedLiveLifecycle).description}
+                      >
+                        <span
+                          className="w-1.5 h-1.5 shrink-0"
+                          style={{
+                            backgroundColor: getLifecycleMeta(
+                              selectedLiveLifecycle
+                            ).swatchHex,
+                          }}
+                          aria-hidden="true"
+                        />
+                        <span>
+                          {getLifecycleMeta(selectedLiveLifecycle).label}
+                        </span>
+                      </span>
                       {selectedLiveDistortion > 0.08 && (
                         <>
                           <span
@@ -2849,6 +3310,20 @@ export function AstronymicView({
                         </>
                       )}
                     </div>
+
+                    {selectedLiveLifecycle === 'transforming' && (
+                      <p className="mt-1 text-[11px] font-mono text-[#d8b8ff]">
+                        Crossing an event horizon (
+                        {Math.round(selectedTransformProgress * 100)}%) · move
+                        away to rescue, or witness its transformation.
+                      </p>
+                    )}
+
+                    {selectedLiveLifecycle === 'dormant' && (
+                      <p className="mt-1 text-[11px] font-mono text-[#8d99b0]">
+                        Resting in quiet equilibrium · edit or move to awaken.
+                      </p>
+                    )}
 
                     {isLockedByOther && (
                       <p className="mt-1 text-[11px] font-mono text-[#d9c298]">
